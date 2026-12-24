@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { localProductServerConfig } from './local-product-proxy.mjs'
+
+const approved = { command: 'serve', mode: 'local-product', isPreview: false, nodeEnv: 'development' }
+const config = localProductServerConfig(approved)
+const [plugin] = config.plugins
+
+test('proxy is opt-in, fixed loopback and disabled for preview/build/production', () => {
+  assert.deepEqual(localProductServerConfig({ ...approved, mode: 'development' }), {})
+  assert.throws(() => localProductServerConfig({ ...approved, command: 'build' }))
+  assert.throws(() => localProductServerConfig({ ...approved, isPreview: true }))
+  assert.throws(() => localProductServerConfig({ ...approved, nodeEnv: 'production' }))
+  assert.equal(config.server.cors, false)
+  assert.equal(config.server.strictPort, true)
+  assert.deepEqual(Object.values(config.server.proxy), [{ target: 'http://127.0.0.1:5050', changeOrigin: false, ws: false }])
+  assert.doesNotThrow(() => plugin.configResolved(config))
+  for (const change of [{ host: '0.0.0.0' }, { port: 5174 }, { strictPort: false }, { https: {} }]) {
+    assert.throws(() => plugin.configResolved({ server: { ...config.server, ...change } }))
+  }
+})
+
+let middleware
+plugin.configureServer({ middlewares: { use(fn) { middleware = fn } } })
+function invoke(url, { address = '127.0.0.1', headers = {} } = {}) {
+  const request = { url, socket: { remoteAddress: address }, headers: { host: '127.0.0.1:5173', ...headers } }
+  const response = { statusCode: null, setHeader() {}, end() {} }
+  let next = false
+  middleware(request, response, () => { next = true })
+  return { next, status: response.statusCode, headers: request.headers }
+}
+
+test('proxy allows canonical product paths and preserves supplied auth context', () => {
+  const headers = { origin: 'http://127.0.0.1:5173', authorization: 'Bearer test-only', 'sec-fetch-site': 'same-origin' }
+  const result = invoke('/workspaces/workspace-a/products?limit=50', { headers })
+  assert.deepEqual(result, { next: true, status: null, headers: { host: '127.0.0.1:5173', ...headers } })
+  assert.equal(invoke('/workspaces/a%3Ab/products/bad-id').next, true)
+  assert.equal(invoke('/workspaces/workspace-a/products/item').next, true)
+  assert.equal(invoke('/src/App.jsx').next, true)
+})
+
+test('proxy rejects unrelated routes, encoded path escapes and nonlocal origins/hosts', () => {
+  for (const path of ['/workspaces/a/campaigns', '/workspaces/a/products/id/extras', '/workspaces/%2e%2e/products', '/workspaces/a/products/x%2Fy', '/workspaces/a/products/x%5Cy', '/workspaces/a/products/%zz']) {
+    assert.equal(invoke(path).status, 404, path)
+  }
+  const path = '/workspaces/a/products'
+  assert.equal(invoke(path, { address: '192.0.2.1' }).status, 403)
+  assert.equal(invoke(path, { headers: { host: 'example.test:5173' } }).status, 403)
+  assert.equal(invoke(path, { headers: { origin: 'http://127.0.0.1:9999' } }).status, 403)
+  assert.equal(invoke(path, { headers: { 'sec-fetch-site': 'cross-site' } }).status, 403)
+})

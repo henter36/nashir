@@ -78,6 +78,7 @@ export default function ProductCatalogPage() {
   const [draft, setDraft] = useState(emptyDraft);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(config.configured);
+  const [listFailed, setListFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [nextCursor, setNextCursor] = useState(null);
@@ -101,7 +102,9 @@ export default function ProductCatalogPage() {
     try {
       applyFirstPage(await listProducts());
       setMode("backend");
+      setListFailed(false);
     } catch (error) {
+      setListFailed(true);
       setNotice(errorNotice(error));
     } finally {
       setLoading(false);
@@ -245,9 +248,10 @@ export default function ProductCatalogPage() {
           <p>استهلاك محدود لمسارات المنتجات المقبولة مع الحفاظ على حدود الصلاحيات ومساحة العمل.</p>
           <div className={`mode ${mode}`}>
             {mode === "backend"
-              ? "بيانات backend ضمن مساحة العمل المحددة"
+              ? listFailed ? "تعذر تحديث بيانات backend — المعروض آخر بيانات محملة" : "بيانات backend ضمن مساحة العمل المحددة"
               : "Fallback تجريبي منفصل: إعداد VITE_NASHIR_BACKEND_URL وVITE_NASHIR_WORKSPACE_ID مطلوب للتكامل"}
           </div>
+          {import.meta.env.DEV && import.meta.env.MODE === "local-product" ? <p>بيئة اختبار محلية — ليست تشغيلًا إنتاجيًا.</p> : null}
         </div>
         <div className="title-actions">
           <button type="button" className="secondary-button" disabled title="Store runtime غير مصرح">
@@ -256,13 +260,14 @@ export default function ProductCatalogPage() {
           <button type="button" className="secondary-button" onClick={loadFirstPage} disabled={!config.configured || loading}>
             <RefreshCw size={16} /> تحديث
           </button>
-          <button type="button" className="primary-button" onClick={saveProduct} disabled={saving || mode !== "backend"}>
+          <button type="button" className="primary-button" onClick={saveProduct} disabled={saving || loading || listFailed || mode !== "backend"}>
             <Plus size={16} /> {editingId ? "حفظ التعديل" : "إضافة المنتج"}
           </button>
         </div>
       </section>
 
-      {notice ? <div className="notice">{notice}</div> : null}
+      {loading ? <div className="notice" role="status">جاري تحميل بيانات المنتجات…</div> : null}
+      {notice ? <div className="notice" role="status">{notice}</div> : null}
       {conflict ? (
         <div className="notice conflict">
           <span>توجد نسخة أحدث. تم الاحتفاظ بمسودتك؛ حدّث المنتج وراجع التغييرات قبل إعادة الحفظ.</span>
@@ -306,7 +311,7 @@ export default function ProductCatalogPage() {
                 <span>{stockOptions.find(([value]) => value === product.stockStatus)?.[1] || "غير محدد"}</span>
                 <span className="source-pill">{product.dataSource === "backend" ? "Backend" : "Fallback mock"}</span>
                 <div className="actions">
-                  <button type="button" disabled={product.status === "archived" || mode !== "backend"} onClick={(event) => { event.stopPropagation(); editProduct(product); }}><Edit3 size={14} /> تعديل</button>
+                  <button type="button" disabled={listFailed || loading || product.status === "archived" || mode !== "backend"} onClick={(event) => { event.stopPropagation(); editProduct(product); }}><Edit3 size={14} /> تعديل</button>
                   <button type="button" className="danger" disabled title="لا يوجد مسار حذف مصرح"><Trash2 size={14} /> حذف غير متاح</button>
                 </div>
               </div>
@@ -328,7 +333,7 @@ export default function ProductCatalogPage() {
               <Info label="الأصول" value="غير متاحة في هذا التكامل" />
               <Info label="المصدر/الخصائص/الادعاءات" value="UI-only أو غير متاحة؛ ليست بيانات backend محفوظة" />
             </>
-          ) : <p>لا توجد منتجات محملة.</p>}
+          ) : <p>{loading ? "جاري التحميل…" : listFailed ? "لم يتم تحميل المنتجات. أعد المحاولة." : "لا توجد منتجات محملة."}</p>}
         </aside>
       </section>
     </main>
