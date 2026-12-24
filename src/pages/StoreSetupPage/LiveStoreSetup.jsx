@@ -13,7 +13,7 @@ const labels = {
   defaultLanguage: "اللغة الافتراضية",
 };
 
-export default function LiveStoreSetup() {
+export default function LiveStoreSetup({ onCreateCampaign }) {
   const [draft, setDraft] = useState(emptyProfile);
   const [profile, setProfile] = useState(null);
   const [state, setState] = useState("loading");
@@ -100,6 +100,7 @@ export default function LiveStoreSetup() {
         </form>
       </section>
       <ProductCatalogPage embedded />
+      {profile && state === "ready" && onCreateCampaign && <div className="live-store-actions"><button type="button" onClick={onCreateCampaign}>الانتقال إلى معالج الحملات</button></div>}
     </main>
   );
 }

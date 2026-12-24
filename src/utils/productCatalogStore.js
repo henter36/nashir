@@ -53,14 +53,14 @@ export function readProductCatalog(seed = []) {
 
     if (!raw) {
       const normalizedSeed = seed.map((item) => normalizeCatalogProduct(item));
-      writeProductCatalog(normalizedSeed);
+      if (normalizedSeed.length) writeProductCatalog(normalizedSeed);
       return normalizedSeed;
     }
 
     const parsed = JSON.parse(raw);
     const products = Array.isArray(parsed) ? parsed : parsed?.products;
 
-    if (!Array.isArray(products) || !products.length) {
+    if (!Array.isArray(products)) {
       const normalizedSeed = seed.map((item) => normalizeCatalogProduct(item));
       writeProductCatalog(normalizedSeed);
       return normalizedSeed;
@@ -106,7 +106,7 @@ export function upsertProduct(product, seed = []) {
 export function deleteProduct(id, seed = []) {
   const current = readProductCatalog(seed);
   const next = current.filter((item) => item.id !== id);
-  return writeProductCatalog(next.length ? next : seed.map((item) => normalizeCatalogProduct(item)));
+  return writeProductCatalog(next);
 }
 
 export function normalizeBackendProducts(products = []) {

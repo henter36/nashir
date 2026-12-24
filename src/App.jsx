@@ -105,6 +105,7 @@ function PageLoadingFallback() {
 export default function App() {
   const [activeScreen, setActiveScreen] = useState("dashboard");
   const [campaignOrigin, setCampaignOrigin] = useState(null);
+  const [campaignProductId, setCampaignProductId] = useState(null);
 
   const navigateToScreen = (screen, context = {}) => {
     setCampaignOrigin(
@@ -112,6 +113,7 @@ export default function App() {
         ? "product-intelligence"
         : null
     );
+    setCampaignProductId(screen === "campaigns" && typeof context?.productId === "string" ? context.productId : null);
     setActiveScreen(screen);
   };
 
@@ -168,13 +170,13 @@ export default function App() {
     );
   }
 
-  if (activeScreen === "storeSetup") pageContent = <StoreSetupPage />;
+  if (activeScreen === "storeSetup") pageContent = <StoreSetupPage onCreateCampaign={() => navigateToScreen("campaigns")} />;
   if (activeScreen === "productCatalog") pageContent = <ProductCatalogPage />;
   if (activeScreen === "productIntelligence") pageContent = <ProductIntelligencePage onNavigate={navigateToScreen} />;
   if (activeScreen === "dataSourcesHub") pageContent = <DataSourcesHubPage />;
   if (activeScreen === "assetLibrary") pageContent = <AssetLibraryPage />;
 
-  if (activeScreen === "campaigns") pageContent = <CampaignWizardPage campaignOrigin={campaignOrigin} onNavigate={navigateToScreen} />;
+  if (activeScreen === "campaigns") pageContent = <CampaignWizardPage campaignOrigin={campaignOrigin} campaignProductId={campaignProductId} onNavigate={navigateToScreen} />;
 
   if (activeScreen === "campaignsList") {
     pageContent = (

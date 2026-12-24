@@ -93,7 +93,7 @@ import {
 import { styles } from "./StoreSetupPage/styles.js";
 
 export default function StoreSetupPage(props) {
-  return getProductCatalogApiConfig().configured ? <LiveStoreSetup /> : <MockStoreSetup {...props} />;
+  return getProductCatalogApiConfig().configured ? <LiveStoreSetup {...props} /> : <MockStoreSetup {...props} />;
 }
 
 function MockStoreSetup({ onCreateCampaign = () => {} }) {

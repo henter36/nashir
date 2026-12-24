@@ -6,6 +6,7 @@ export default function OperationalReadinessCard({
   avgReadiness = 0,
   latestStrategicPlan = null,
   products = [],
+  productCatalogStatus,
   campaignList = [],
   assets = [],
   unconfirmedAssets = 0,
@@ -20,7 +21,7 @@ export default function OperationalReadinessCard({
     ],
     [
       "كتالوج المنتجات",
-      products.length ? `${products.length} عناصر` : "لا توجد منتجات محفوظة بعد",
+      productCatalogStatus === "loading" ? "جاري التحميل" : productCatalogStatus === "failed" ? "غير متاح" : products.length ? `${products.length} عناصر` : "لا توجد منتجات محفوظة بعد",
       products.length ? "green" : "amber",
     ],
     [
@@ -44,10 +45,10 @@ export default function OperationalReadinessCard({
       />
 
       <div className="readiness-summary">
-        <div className="ring">{avgReadiness}%</div>
+        <div className="ring">{avgReadiness == null ? "—" : `${avgReadiness}%`}</div>
         <div>
-          <strong>{avgReadiness >= 70 ? "جيد، لكن غير مكتمل" : "يحتاج استكمال"}</strong>
-          <span>المنتجات والمصادر جاهزة مبدئيًا، والأصول تحتاج مراجعة حقوق.</span>
+          <strong>{avgReadiness == null ? "غير محسوبة" : avgReadiness >= 70 ? "جيد، لكن غير مكتمل" : "يحتاج استكمال"}</strong>
+          <span>{avgReadiness == null ? "لا تتوفر بيانات تشغيلية مكتملة من الخادم." : "المنتجات والمصادر جاهزة مبدئيًا، والأصول تحتاج مراجعة حقوق."}</span>
         </div>
       </div>
 

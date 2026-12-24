@@ -25,7 +25,8 @@ import {
   readAssetLibrary,
   upsertAsset,
 } from "../utils/assetLibraryStore.js";
-import { readProductCatalog } from "../utils/productCatalogStore.js";
+import { useProductCatalogSource } from "../utils/useProductCatalogSource.js";
+import ProductCatalogSourceNotice from "../components/ui/ProductCatalogSourceNotice.jsx";
 
 const assetsSeed = [
   {
@@ -177,11 +178,12 @@ function buildAssetGaps(products = [], assets = []) {
 }
 
 export default function AssetLibraryPage() {
-  const [assets, setAssets] = useState(() => readAssetLibrary(assetsSeed));
-  const [products, setProducts] = useState(() => readProductCatalog([]));
+  const catalog = useProductCatalogSource();
+  const { configured, products } = catalog;
+  const [assets, setAssets] = useState(() => configured ? assetsSeed : readAssetLibrary(assetsSeed));
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
-  const [selectedId, setSelectedId] = useState(() => readAssetLibrary(assetsSeed)[0]?.id || assetsSeed[0].id);
+  const [selectedId, setSelectedId] = useState(() => configured ? assetsSeed[0].id : readAssetLibrary(assetsSeed)[0]?.id || assetsSeed[0].id);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [assetDraft, setAssetDraft] = useState({
     name: "",
@@ -195,6 +197,7 @@ export default function AssetLibraryPage() {
   const [assetNotice, setAssetNotice] = useState("");
 
   useEffect(() => {
+    if (configured) return;
     const refreshAssets = () => {
       const next = readAssetLibrary(assetsSeed);
       setAssets(next);
@@ -210,23 +213,7 @@ export default function AssetLibraryPage() {
       window.removeEventListener("storage", refreshAssets);
       window.removeEventListener("nashir-asset-library-updated", refreshAssets);
     };
-  }, []);
-
-  useEffect(() => {
-    const refreshProducts = () => {
-      setProducts(readProductCatalog([]));
-    };
-
-    window.addEventListener("focus", refreshProducts);
-    window.addEventListener("storage", refreshProducts);
-    window.addEventListener("nashir-product-catalog-updated", refreshProducts);
-
-    return () => {
-      window.removeEventListener("focus", refreshProducts);
-      window.removeEventListener("storage", refreshProducts);
-      window.removeEventListener("nashir-product-catalog-updated", refreshProducts);
-    };
-  }, []);
+  }, [configured]);
 
   const filteredAssets = useMemo(() => {
     return assets.filter((asset) => {
@@ -250,8 +237,8 @@ export default function AssetLibraryPage() {
   }, [assets]);
 
   const SelectedIcon = typeMap[selectedAsset.type]?.icon || FileText;
-  const assetGaps = useMemo(() => buildAssetGaps(products, assets), [products, assets]);
-  const selectedAssetGap = selectedAsset?.linkedType === "product"
+  const assetGaps = useMemo(() => configured ? [] : buildAssetGaps(products, assets), [configured, products, assets]);
+  const selectedAssetGap = configured ? { productName: "مثال تجريبي", missingType: "غير متحقق", reason: "خدمة الأصول غير متصلة بعد.", priority: "غير محسوبة" } : selectedAsset?.linkedType === "product"
     ? assetGaps.find((gap) => gap.productName === selectedAsset.linkedName) || {
       productName: selectedAsset.linkedName || "منتج غير محدد",
       missingType: "لا يوجد نقص واضح",
@@ -266,6 +253,7 @@ export default function AssetLibraryPage() {
     };
 
   const saveAssetDraft = () => {
+    if (configured) { setAssetNotice("حفظ الأصول غير متصل بالخادم بعد."); return; }
     if (!assetDraft.name.trim()) {
       setAssetNotice("أدخل اسم الأصل قبل الحفظ.");
       return;
@@ -308,6 +296,7 @@ export default function AssetLibraryPage() {
   };
 
   const linkSelectedAssetToProduct = (productId) => {
+    if (configured) { setAssetNotice("ربط الأصول بالمنتجات غير متصل بالخادم بعد."); return; }
     if (!selectedAsset?.id) return;
 
     const linkedProduct = products.find((product) => product.id === productId);
@@ -330,6 +319,7 @@ export default function AssetLibraryPage() {
   return (
     <main className="asset-library-page" dir="rtl">
       <style>{styles}</style>
+      <ProductCatalogSourceNotice source={catalog} note="المنتجات فعلية؛ الأصول المعروضة أمثلة منفصلة للواجهة فقط. الحفظ والربط معطّلان حتى ربط خدمة الأصول." />
 
       <section className="page-title">
         <div>
@@ -431,7 +421,7 @@ export default function AssetLibraryPage() {
                 <option value="low">منخفضة</option>
               </select>
             </label>
-            <button type="button" className="primary-action" onClick={saveAssetDraft}>
+            <button type="button" className="primary-action" disabled={configured} onClick={saveAssetDraft}>
               محفوظ في مكتبة الأصول
             </button>
           </div>
@@ -544,13 +534,14 @@ export default function AssetLibraryPage() {
           <Info label="قناة الاستخدام" value={selectedAsset.channel || "غير محدد"} />
           <Info label="الحجم" value={selectedAsset.size} />
           <Info label="آخر تحديث" value={selectedAsset.updatedAt} />
-          <Info label="محفوظ في مكتبة الأصول" value={selectedAsset?.id ? "نعم" : "مرجع الأصل غير متوفر"} />
+          <Info label="محفوظ في مكتبة الأصول" value={configured ? "مثال غير محفوظ بالخادم" : selectedAsset?.id ? "نعم" : "مرجع الأصل غير متوفر"} />
 
           <div className="detail-section">
             <h3>تحديث الربط</h3>
             <p>عند استخدام الأصل في حملة، تحفظ الحملة نسخة من بيانات الأصل وقت الاختيار.</p>
             <select
               value={selectedAsset.linkedProductId || ""}
+              disabled={configured}
               onChange={(event) => linkSelectedAssetToProduct(event.target.value)}
             >
               <option value="">أصل عام</option>
