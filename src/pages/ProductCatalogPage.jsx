@@ -68,7 +68,9 @@ function draftFromProduct(product) {
   };
 }
 
-export default function ProductCatalogPage() {
+export default function ProductCatalogPage({ embedded = false } = {}) {
+  const Container = embedded ? "section" : "main";
+  const Heading = embedded ? "h2" : "h1";
   const config = useMemo(() => getProductCatalogApiConfig(), []);
   const [mode, setMode] = useState(config.configured ? "backend" : "fallback");
   const [products, setProducts] = useState(() => (config.configured ? [] : readProductCatalog(initialProducts)));
@@ -238,13 +240,13 @@ export default function ProductCatalogPage() {
   };
 
   return (
-    <main className="product-catalog-page" dir="rtl">
+    <Container className="product-catalog-page" dir="rtl">
       <style>{styles}</style>
 
       <section className="page-title">
         <div>
           <div className="eyebrow"><Package size={15} /> Product Catalog</div>
-          <h1>كتالوج المنتجات</h1>
+          <Heading>كتالوج المنتجات</Heading>
           <p>استهلاك محدود لمسارات المنتجات المقبولة مع الحفاظ على حدود الصلاحيات ومساحة العمل.</p>
           <div className={`mode ${mode}`}>
             {mode === "backend"
@@ -336,7 +338,7 @@ export default function ProductCatalogPage() {
           ) : <p>{loading ? "جاري التحميل…" : listFailed ? "لم يتم تحميل المنتجات. أعد المحاولة." : "لا توجد منتجات محملة."}</p>}
         </aside>
       </section>
-    </main>
+    </Container>
   );
 }
 

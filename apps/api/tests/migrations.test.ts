@@ -51,6 +51,7 @@ async function resetDatabase() {
   try {
     await pool.query(`
       DROP TABLE IF EXISTS
+        store_profiles,
         audit_events,
         idempotency_records,
         products,
@@ -86,6 +87,7 @@ async function listPublicTables() {
       WHERE table_schema = 'public'
         AND table_name IN (
           'schema_migrations',
+          'store_profiles',
           'products',
           'idempotency_records',
           'audit_events'
@@ -122,12 +124,40 @@ describeDb("product persistence infrastructure migrations", () => {
     expect(output).toContain(
       "Applied: 20260612000000_product_persistence_infrastructure.sql"
     );
+    expect(output).toContain("Applied: 20260612000001_store_profile.sql");
     await expect(listPublicTables()).resolves.toEqual([
       "audit_events",
       "idempotency_records",
       "products",
-      "schema_migrations"
+      "schema_migrations",
+      "store_profiles"
     ]);
+  });
+
+  it("upgrades a Product-only database without changing its persisted rows", async () => {
+    runMigrationCommand("up");
+    const pool = new Pool({ connectionString: getTestDatabaseUrl() });
+    try {
+      // Recreate the previously merged migration state on this isolated test DB.
+      await pool.query("DROP TABLE store_profiles");
+      await pool.query("DELETE FROM schema_migrations WHERE filename = $1", [
+        "20260612000001_store_profile.sql"
+      ]);
+      await pool.query(
+        "INSERT INTO products (product_id, workspace_id, name) VALUES ('prior-product', 'workspace-a', 'Existing product')"
+      );
+      const before = await pool.query("SELECT * FROM products");
+      expect(runMigrationCommand("up")).toContain(
+        "Applied: 20260612000001_store_profile.sql"
+      );
+      const after = await pool.query("SELECT * FROM products");
+      expect(after.rows).toEqual(before.rows);
+      expect((await pool.query("SELECT * FROM store_profiles")).rowCount).toBe(
+        0
+      );
+    } finally {
+      await pool.end();
+    }
   });
 
   it("is safe to run again after migrations are applied", () => {

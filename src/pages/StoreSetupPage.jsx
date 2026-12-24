@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { getProductCatalogApiConfig } from "../utils/productCatalogApi.js";
+import LiveStoreSetup from "./StoreSetupPage/LiveStoreSetup.jsx";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -90,7 +92,11 @@ import {
 
 import { styles } from "./StoreSetupPage/styles.js";
 
-export default function StoreSetupPage({ onCreateCampaign = () => {} }) {
+export default function StoreSetupPage(props) {
+  return getProductCatalogApiConfig().configured ? <LiveStoreSetup /> : <MockStoreSetup {...props} />;
+}
+
+function MockStoreSetup({ onCreateCampaign = () => {} }) {
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(defaultForm);
   const [products, setProducts] = useState(() => readProductCatalog(defaultProducts));
@@ -802,6 +808,7 @@ export default function StoreSetupPage({ onCreateCampaign = () => {} }) {
             Store Setup
           </div>
           <h1>إعداد المتجر</h1>
+          <p>وضع تجريبي منفصل — لا يحفظ بيانات في الخادم.</p>
           <p>
             إعداد مختصر ومباشر لبيانات المتجر والمنتجات والجمهور والقنوات.
             إعداد المتجر يعرّف بيانات المتجر والمنتجات الأساسية. سياسات الاعتماد والحوكمة تُدار من صفحاتها المتخصصة.

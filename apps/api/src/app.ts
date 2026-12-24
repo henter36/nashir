@@ -30,6 +30,8 @@ import {
 import type { IdempotencyRepository } from "./idempotency/idempotency-repository.js";
 import type { ProductRepository } from "./products/product-repository.js";
 import { productPlugin } from "./products/product-route.js";
+import type { StoreProfileRepository } from "./store-profile/store-profile-repository.js";
+import { storeProfilePlugin } from "./store-profile/store-profile-route.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -235,6 +237,7 @@ export interface BuildAppOptions extends FastifyServerOptions {
   jwksGetKey?: JwksGetKey;
   workspaceMembershipResolver?: WorkspaceMembershipResolver;
   productRepository?: ProductRepository;
+  storeProfileRepository?: StoreProfileRepository;
   idempotencyRepository?: IdempotencyRepository;
   auditRepository?: AuditRepository;
   // Set only by the bootstrap layer when NASHIR_ENABLE_LOCAL_E2E_AUTH is
@@ -253,6 +256,7 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     jwksGetKey,
     workspaceMembershipResolver,
     productRepository,
+    storeProfileRepository,
     idempotencyRepository,
     auditRepository,
     localE2eAuthGuardHook,
@@ -293,6 +297,15 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
   ) {
     throw new Error(
       "Product routes require workspaceMembershipResolver when authConfig is configured."
+    );
+  }
+
+  if (
+    storeProfileRepository &&
+    (!authGuardHook || !workspaceContextGuardHook || !auditRepository)
+  ) {
+    throw new Error(
+      "StoreProfile routes require verified auth, workspace membership and audit dependencies."
     );
   }
 
@@ -415,6 +428,14 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     app.register(productPlugin, {
       productRepository,
       idempotencyRepository,
+      auditRepository,
+      workspaceContextGuardHook
+    });
+  }
+
+  if (storeProfileRepository && auditRepository && workspaceContextGuardHook) {
+    app.register(storeProfilePlugin, {
+      storeProfileRepository,
       auditRepository,
       workspaceContextGuardHook
     });

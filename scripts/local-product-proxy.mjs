@@ -8,7 +8,9 @@ const port = 5173
 const origin = `http://${host}:${port}`
 const backend = 'http://127.0.0.1:5050'
 const productRoute = '^/workspaces/[^/?#]+/products(?:/[^/?#]+)?(?:\\?.*)?$'
+const storeProfileRoute = '^/workspaces/[^/?#]+/store-profile(?:\\?.*)?$'
 const route = new RegExp(productRoute)
+const storeRoute = new RegExp(storeProfileRoute)
 
 function safeSegment(raw) {
   try {
@@ -20,7 +22,7 @@ function safeSegment(raw) {
 }
 
 function safeProductPath(url) {
-  if (!route.test(url)) return false
+  if (!route.test(url) && !storeRoute.test(url)) return false
   const [, , workspace, , productId] = url.split('?')[0].split('/')
   return safeSegment(workspace) && (productId === undefined || safeSegment(productId))
 }
@@ -43,6 +45,7 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
       strictPort: true,
       cors: false,
       proxy: {
+        [storeProfileRoute]: { target: backend, changeOrigin: false, ws: false },
         [productRoute]: {
           target: backend,
           changeOrigin: false,
