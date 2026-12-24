@@ -21,7 +21,7 @@ export function normalizeCatalogProduct(product = {}, source = "fallback") {
     productId: product.productId || product.id || id,
     workspaceId: product.workspaceId || null,
     name: product.name || "",
-    category: product.category || "غير مصنف",
+    category: backendProduct ? (product.category ?? "") : (product.category || "غير مصنف"),
     imageUrl: product.imageUrl || "",
     videoUrl: product.videoUrl || "",
     price: product.price ?? "",
@@ -41,7 +41,7 @@ export function normalizeCatalogProduct(product = {}, source = "fallback") {
     claims: Array.isArray(product.claims)
       ? product.claims
       : ["يحتاج مراجعة وصف المنتج قبل استخدامه في حملة"],
-    description: product.description || "منتج يحتاج استكمال التفاصيل قبل استخدامه في الحملات.",
+    description: backendProduct ? (product.description ?? "") : (product.description || "منتج يحتاج استكمال التفاصيل قبل استخدامه في الحملات."),
   };
 }
 

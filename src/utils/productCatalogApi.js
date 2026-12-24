@@ -9,6 +9,7 @@ function trimTrailingSlashes(value) {
   }
   return value.slice(0, end);
 }
+const NULLABLE_FIELDS = new Set(["category", "price", "sku", "imageUrl", "videoUrl", "description"]);
 const CREATE_FIELDS = [
   "name",
   "category",
@@ -90,7 +91,30 @@ async function request(config, path, options = {}) {
   if (!response.ok) {
     throw new ProductCatalogApiError(response.status, payload?.requestId);
   }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new ProductCatalogApiError(0);
+  }
   return payload;
+}
+
+function isProduct(value, workspaceId, productId) {
+  return value && typeof value === "object" &&
+    typeof value.productId === "string" && value.productId.length > 0 &&
+    value.workspaceId === workspaceId && (!productId || value.productId === productId) &&
+    typeof value.name === "string" && value.name.trim().length > 0 &&
+    ["draft", "active", "archived"].includes(value.status) &&
+    typeof value.version === "string" && /^\d+$/.test(value.version) && Number(value.version) > 0 &&
+    typeof value.createdAt === "string" && typeof value.updatedAt === "string" &&
+    [...NULLABLE_FIELDS].every((field) => value[field] == null ||
+      (field === "price" ? typeof value[field] === "number" && Number.isFinite(value[field]) && value[field] >= 0 : typeof value[field] === "string")) &&
+    (value.stockStatus === undefined || ["available", "limited", "out_of_stock", "unknown"].includes(value.stockStatus));
+}
+
+function requireProduct(payload, config, productId) {
+  if (!isProduct(payload.product, config.workspaceId, productId)) {
+    throw new ProductCatalogApiError(0);
+  }
+  return payload.product;
 }
 
 function allowlistedBody(input, fields = CREATE_FIELDS) {
@@ -113,6 +137,14 @@ export function createProductRequestBody(input) {
 
 export function updateProductRequestBody(input, original) {
   const next = allowlistedBody(input);
+  // A cleared existing nullable field is an explicit null in the accepted API.
+  // A field already absent/empty remains omitted; no synthetic values are saved.
+  for (const field of NULLABLE_FIELDS) {
+    if (Object.hasOwn(input, field) && input[field] === "" &&
+        original[field] != null && original[field] !== "") {
+      next[field] = null;
+    }
+  }
   return Object.fromEntries(
     Object.entries(next).filter(([field, value]) => value !== original[field])
   );
@@ -134,11 +166,19 @@ export async function listProducts({ cursor = null } = {}) {
   if (cursor) query.set("cursor", cursor);
 
   const payload = await request(config, `${productPath(config)}?${query}`);
+  if (!Array.isArray(payload.products) ||
+      !payload.products.every((product) => isProduct(product, config.workspaceId)) ||
+      !Number.isInteger(payload.count) || payload.count < 0 ||
+      typeof payload.hasMore !== "boolean" ||
+      !(payload.nextCursor === null || typeof payload.nextCursor === "string") ||
+      (payload.hasMore && !payload.nextCursor)) {
+    throw new ProductCatalogApiError(0);
+  }
   return {
-    products: Array.isArray(payload.products) ? payload.products : [],
-    count: Number(payload.count) || 0,
-    hasMore: payload.hasMore === true,
-    nextCursor: typeof payload.nextCursor === "string" ? payload.nextCursor : null,
+    products: payload.products,
+    count: payload.count,
+    hasMore: payload.hasMore,
+    nextCursor: payload.nextCursor,
   };
 }
 
@@ -150,14 +190,14 @@ export async function createProduct(body, idempotencyKey) {
     headers: { "Idempotency-Key": idempotencyKey },
     body: JSON.stringify(body),
   });
-  return payload.product;
+  return requireProduct(payload, config);
 }
 
 export async function getProduct(productId) {
   const config = apiConfig();
   requireConfigured(config);
   const payload = await request(config, productPath(config, productId));
-  return payload.product;
+  return requireProduct(payload, config, productId);
 }
 
 export async function updateProduct(productId, version, body) {
@@ -171,5 +211,5 @@ export async function updateProduct(productId, version, body) {
     headers: { "If-Match": String(version) },
     body: JSON.stringify(body),
   });
-  return payload.product;
+  return requireProduct(payload, config, productId);
 }

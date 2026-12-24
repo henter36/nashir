@@ -2,72 +2,67 @@
 
 ## Purpose
 
-Practical steps to run the Product Catalog UI against a local instance of the
-Nashir backend (`apps/api`). This documents an existing capability; it does
-not introduce any new backend or frontend behavior.
+Run the existing Product Catalog using the approved local same-origin entry
+point. This is a **development-only** validation topology, not production
+authentication or deployment configuration.
 
-This is documentation only. It does not change `src/pages/ProductCatalogPage.jsx`,
-`src/utils/productCatalogApi.js`, or `src/utils/productCatalogStore.js`.
-
-## Backend wiring status
-
-The Product Catalog UI Adapter (`src/utils/productCatalogApi.js`) already
-reads:
-
-- `VITE_NASHIR_BACKEND_URL`
-- `VITE_NASHIR_WORKSPACE_ID`
-- `VITE_NASHIR_ACCESS_TOKEN` (optional)
-
-and already calls only the four accepted Product API routes:
+The four accepted Product routes remain unchanged:
 
 - `GET /workspaces/{workspaceId}/products`
 - `POST /workspaces/{workspaceId}/products`
 - `GET /workspaces/{workspaceId}/products/{productId}`
 - `PUT /workspaces/{workspaceId}/products/{productId}`
 
-If `VITE_NASHIR_BACKEND_URL` or `VITE_NASHIR_WORKSPACE_ID` is missing, the UI
-stays in fallback/mock mode and never sends a backend request.
+## Start the backend
 
-## Run the backend locally
+Use an isolated, non-production PostgreSQL database and the pinned pnpm version.
+From the repository:
 
 ```bash
 cd apps/api
-cp .env.example .env
-# Edit .env: set DATABASE_URL to a local PostgreSQL instance.
-# Create the target local database first if it does not already exist.
 pnpm install --frozen-lockfile
+# Use a newly created isolated local database, not an application/production DB.
+# Set DATABASE_URL and, for the runner, TEST_DATABASE_URL to that database.
 pnpm run db:migrate
-pnpm run dev
+NODE_ENV=development HOST=127.0.0.1 PORT=5050 \
+  NASHIR_ENABLE_LOCAL_PRODUCT_RUNTIME=1 NASHIR_ENABLE_LOCAL_E2E_AUTH=1 \
+  pnpm run dev
 ```
 
-The backend listens on `HOST`/`PORT` from `.env` (defaults to
-`127.0.0.1:5000`).
+Verify `http://127.0.0.1:5050/health` returns 200.
 
-## Run the Product Catalog UI against it
+The local E2E auth mode is the existing explicitly authorized test-only mode.
+The proxy does not grant a session, identity, membership or permission. Supply
+explicit synthetic local validation headers through the authorized test client
+(e.g. an isolated browser automation context) on Product requests only.
+Do not put credentials in Vite environment variables, commit a token or expose
+these local processes outside loopback. A normal browser without an authorized
+test session will receive an authentication error, not automatically sign in.
 
-Create `.env.local` in the repository root (this file is already
-git-ignored):
+## Start the frontend
+
+From the repository root:
 
 ```bash
-VITE_NASHIR_BACKEND_URL=http://127.0.0.1:5000
-VITE_NASHIR_WORKSPACE_ID=<your-local-workspace-id>
-# A workspace with this ID must exist in the local database.
-# Optional, only if the backend session requires it locally:
-# VITE_NASHIR_ACCESS_TOKEN=<token>
+npm ci
+VITE_NASHIR_BACKEND_URL=http://127.0.0.1:5173 \
+  VITE_NASHIR_WORKSPACE_ID=workspace-a \
+  npm run dev -- --mode local-product
 ```
 
-Then:
+Open `http://127.0.0.1:5173` and choose Product Catalog. The fixed local Vite
+entry forwards only the existing Product route family to
+`http://127.0.0.1:5050`; other workspace routes are not enabled. Do not override
+the frontend host or port. No permissive CORS, preview proxy, or production
+build proxy is enabled. A missing workspace or identity is not synthesized.
 
-```bash
-npm run dev
-```
+In this mode the page explicitly identifies the local environment. Backend
+failure is shown as a failure rather than an automatic switch to mock data.
+If either frontend config value is absent, the ordinary UI stays in separated
+read-only fallback/mock mode and never sends a Product backend request.
 
-Open the Product Catalog page. The mode badge shows **Backend** when
-configuration is present and reachable, or **Fallback mock** otherwise.
+## Unchanged boundaries
 
-## Notes
-
-- Delete, archive, store-pull, and status mutation remain disabled and
-  unwired in the UI adapter; this setup does not enable them.
-- Without `VITE_NASHIR_BACKEND_URL` or `VITE_NASHIR_WORKSPACE_ID`, the UI
-  never sends a backend request and stays on local mock data.
+Delete, archive, store-pull and status mutation remain unwired. No Store Setup,
+Campaign Wizard or other backend route family is enabled through this proxy.
+No production/pilot readiness is implied.
