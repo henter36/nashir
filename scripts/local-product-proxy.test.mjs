@@ -13,7 +13,8 @@ test('proxy is opt-in, fixed loopback and disabled for preview/build/production'
   assert.throws(() => localProductServerConfig({ ...approved, nodeEnv: 'production' }))
   assert.equal(config.server.cors, false)
   assert.equal(config.server.strictPort, true)
-  assert.deepEqual(Object.values(config.server.proxy), [{ target: 'http://127.0.0.1:5050', changeOrigin: false, ws: false }])
+  assert.equal(Object.values(config.server.proxy).length, 2)
+  assert.ok(Object.values(config.server.proxy).every((value) => value.target === 'http://127.0.0.1:5050' && value.changeOrigin === false && value.ws === false))
   assert.doesNotThrow(() => plugin.configResolved(config))
   for (const change of [{ host: '0.0.0.0' }, { port: 5174 }, { strictPort: false }, { https: {} }]) {
     assert.throws(() => plugin.configResolved({ server: { ...config.server, ...change } }))
@@ -36,11 +37,12 @@ test('proxy allows canonical product paths and preserves supplied auth context',
   assert.deepEqual(result, { next: true, status: null, headers: { host: '127.0.0.1:5173', ...headers } })
   assert.equal(invoke('/workspaces/a%3Ab/products/bad-id').next, true)
   assert.equal(invoke('/workspaces/workspace-a/products/item').next, true)
+  assert.equal(invoke('/workspaces/workspace-a/store-profile').next, true)
   assert.equal(invoke('/src/App.jsx').next, true)
 })
 
 test('proxy rejects unrelated routes, encoded path escapes and nonlocal origins/hosts', () => {
-  for (const path of ['/workspaces/a/campaigns', '/workspaces/a/products/id/extras', '/workspaces/%2e%2e/products', '/workspaces/a/products/x%2Fy', '/workspaces/a/products/x%5Cy', '/workspaces/a/products/%zz']) {
+  for (const path of ['/workspaces/a/campaigns', '/workspaces/a/store-profile/id', '/workspaces/%2e%2e/store-profile', '/workspaces/a/products/id/extras', '/workspaces/%2e%2e/products', '/workspaces/a/products/x%2Fy', '/workspaces/a/products/x%5Cy', '/workspaces/a/products/%zz']) {
     assert.equal(invoke(path).status, 404, path)
   }
   const path = '/workspaces/a/products'

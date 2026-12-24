@@ -72,6 +72,7 @@ function mapErrorCode(input: CreateErrorModelInput): string {
     LOCAL_ACTOR_CONTEXT_REQUIRED: "permission.denied",
     MISSING_AUTHORIZATION_TOKEN: "permission.denied",
     NOT_FOUND: "resource.not_found",
+    STORE_PROFILE_NOT_FOUND: "store_profile.not_found",
     REQUEST_CONTEXT_REQUIRED: "permission.denied",
     VALIDATION_FAILED: "validation.failed",
     VERSION_CONFLICT: "conflict.version_mismatch",

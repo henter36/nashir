@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Run the existing Product Catalog using the approved local same-origin entry
+Run the existing Product Catalog and StoreProfile using the approved local same-origin entry
 point. This is a **development-only** validation topology, not production
 authentication or deployment configuration.
 
@@ -12,6 +12,8 @@ The four accepted Product routes remain unchanged:
 - `POST /workspaces/{workspaceId}/products`
 - `GET /workspaces/{workspaceId}/products/{productId}`
 - `PUT /workspaces/{workspaceId}/products/{productId}`
+
+The approved StoreProfile slice adds only `GET` and `PUT /workspaces/{workspaceId}/store-profile`. StoreProfile uses the existing explicit local E2E membership resolver and `nashir.store_profile.read` / `nashir.store_profile.update` permissions.
 
 ## Start the backend
 
@@ -34,7 +36,7 @@ Verify `http://127.0.0.1:5050/health` returns 200.
 The local E2E auth mode is the existing explicitly authorized test-only mode.
 The proxy does not grant a session, identity, membership or permission. Supply
 explicit synthetic local validation headers through the authorized test client
-(e.g. an isolated browser automation context) on Product requests only.
+(e.g. an isolated browser automation context) on the accepted Product and StoreProfile requests only.
 Do not put credentials in Vite environment variables, commit a token or expose
 these local processes outside loopback. A normal browser without an authorized
 test session will receive an authentication error, not automatically sign in.
@@ -50,8 +52,8 @@ VITE_NASHIR_BACKEND_URL=http://127.0.0.1:5173 \
   npm run dev -- --mode local-product
 ```
 
-Open `http://127.0.0.1:5173` and choose Product Catalog. The fixed local Vite
-entry forwards only the existing Product route family to
+Open `http://127.0.0.1:5173` and choose Product Catalog or Store Setup. The fixed local Vite
+entry forwards only the existing Product and StoreProfile route families to
 `http://127.0.0.1:5050`; other workspace routes are not enabled. Do not override
 the frontend host or port. No permissive CORS, preview proxy, or production
 build proxy is enabled. A missing workspace or identity is not synthesized.
@@ -63,6 +65,8 @@ read-only fallback/mock mode and never sends a Product backend request.
 
 ## Unchanged boundaries
 
-Delete, archive, store-pull and status mutation remain unwired. No Store Setup,
-Campaign Wizard or other backend route family is enabled through this proxy.
+Delete, archive, store-pull and status mutation remain unwired. Store Setup
+uses the same Product Catalog and persists only the five approved StoreProfile
+fields. The unconfigured mock experience remains separate. No Campaign Wizard,
+DataSources, connector or other backend route family is enabled through this proxy.
 No production/pilot readiness is implied.
