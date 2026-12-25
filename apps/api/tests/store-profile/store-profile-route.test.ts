@@ -160,7 +160,10 @@ describeDb("StoreProfile runtime and persistence", () => {
       marketScope: "السعودية",
       marketLocation: "الرياض",
       salesChannels: [
-        { channel: "salla", url: "https://example.invalid/shop" },
+        {
+          channel: "salla",
+          url: "https://example.invalid/shop?utm_source=catalog"
+        },
         { channel: "whatsapp" }
       ],
       primarySalesChannel: "salla",
@@ -414,6 +417,16 @@ describeDb("StoreProfile runtime and persistence", () => {
       ]
     },
     { salesChannels: [{ channel: "salla", url: "javascript:alert(1)" }] },
+    {
+      salesChannels: [
+        { channel: "salla", url: "https://example.invalid?access_token=secret" }
+      ]
+    },
+    {
+      salesChannels: [
+        { channel: "salla", url: "https://example.invalid/#api_key=secret" }
+      ]
+    },
     { salesChannels: [{ channel: "salla", accessToken: "secret" }] },
     { salesChannels: ["instagram"] },
     { preferredChannels: ["email", "email"] },

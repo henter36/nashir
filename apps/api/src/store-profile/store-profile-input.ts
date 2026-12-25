@@ -42,11 +42,39 @@ const descriptors = z
   .nullable()
   .optional();
 
+const CREDENTIAL_PARAMETER_NAMES = new Set([
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "token",
+  "api_key",
+  "apikey",
+  "client_secret",
+  "secret",
+  "password",
+  "authorization",
+  "auth",
+  "signature",
+  "sig",
+  "code"
+]);
+
+function containsCredentialParameter(params: URLSearchParams): boolean {
+  return Array.from(params.keys()).some((key) =>
+    CREDENTIAL_PARAMETER_NAMES.has(key.toLowerCase())
+  );
+}
+
 function isPublicHttpUrl(value: string): boolean {
   if (!/^https?:\/\//u.test(value) || !noNul(value)) return false;
   try {
     const url = new URL(value);
-    return !url.username && !url.password;
+    return (
+      !url.username &&
+      !url.password &&
+      !containsCredentialParameter(url.searchParams) &&
+      !containsCredentialParameter(new URLSearchParams(url.hash.slice(1)))
+    );
   } catch {
     return false;
   }
