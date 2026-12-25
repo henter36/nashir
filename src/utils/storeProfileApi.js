@@ -1,6 +1,6 @@
 import { getProductCatalogApiConfig } from "./productCatalogApi.js";
 
-export const STORE_PROFILE_FIELDS = ["storeName", "storeUrl", "brandSummary", "targetMarketSummary", "defaultLanguage"];
+import { validStoreProfile } from "./storeProfileFields.js";
 
 export class StoreProfileApiError extends Error {
   constructor(status, errorCode = "") {
@@ -15,15 +15,6 @@ export class StoreProfileApiError extends Error {
     this.status = status;
     this.errorCode = errorCode;
   }
-}
-
-function validProfile(value, workspaceId) {
-  return value && typeof value === "object" &&
-    typeof value.id === "string" && value.id.length > 0 && value.workspaceId === workspaceId &&
-    typeof value.storeName === "string" && value.storeName.trim().length > 0 &&
-    ["active", "inactive"].includes(value.status) &&
-    ["createdAt", "updatedAt"].every((field) => typeof value[field] === "string" && Number.isFinite(Date.parse(value[field]))) &&
-    STORE_PROFILE_FIELDS.slice(1).every((field) => value[field] == null || typeof value[field] === "string");
 }
 
 async function request(method, body, key) {
@@ -43,7 +34,7 @@ async function request(method, body, key) {
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok) throw new StoreProfileApiError(response.status, payload?.errorCode);
-    if (!validProfile(payload?.data, config.workspaceId)) throw new StoreProfileApiError(0);
+    if (!validStoreProfile(payload?.data, config.workspaceId)) throw new StoreProfileApiError(0);
     return payload.data;
   } catch (error) {
     if (error instanceof StoreProfileApiError) throw error;
@@ -57,9 +48,6 @@ export function getStoreProfile() {
   return request("GET");
 }
 
-export function upsertStoreProfile(draft, key) {
-  const body = Object.fromEntries(STORE_PROFILE_FIELDS.map((field) => [
-    field, field === "storeName" ? draft[field].trim() : draft[field] === "" ? null : draft[field],
-  ]));
+export function upsertStoreProfile(body, key) {
   return request("PUT", body, key);
 }
