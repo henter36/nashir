@@ -6,10 +6,10 @@ import { IdempotencyRepository } from "../idempotency/idempotency-repository.js"
 import type { JsonValue } from "../idempotency/idempotency-types.js";
 import { evaluatePermissionGuard } from "../permission-guard.js";
 import {
-  STORE_PROFILE_OPTIONAL_FIELDS,
-  type StoreProfileInput,
-  type StoreProfileRepository
-} from "./store-profile-repository.js";
+  InvalidPrimarySalesChannelError,
+  parseStoreProfileInput
+} from "./store-profile-input.js";
+import type { StoreProfileRepository } from "./store-profile-repository.js";
 
 const PATH = "/workspaces/:workspaceId/store-profile";
 const READ = "nashir.store_profile.read";
@@ -72,34 +72,6 @@ function authorize(
   return ctx;
 }
 
-function parseInput(body: unknown): StoreProfileInput | null {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  const record = body as Record<string, unknown>;
-  const allowed = new Set<string>([
-    "storeName",
-    ...STORE_PROFILE_OPTIONAL_FIELDS
-  ]);
-  if (Object.keys(record).some((field) => !allowed.has(field))) return null;
-  if (
-    typeof record.storeName !== "string" ||
-    !record.storeName.trim() ||
-    record.storeName.includes("\u0000")
-  )
-    return null;
-  const input: StoreProfileInput = { storeName: record.storeName.trim() };
-  for (const field of STORE_PROFILE_OPTIONAL_FIELDS) {
-    if (!Object.hasOwn(record, field)) continue;
-    const value = record[field];
-    if (
-      value !== null &&
-      (typeof value !== "string" || value.includes("\u0000"))
-    )
-      return null;
-    input[field] = value;
-  }
-  return input;
-}
-
 export const storeProfilePlugin: FastifyPluginAsync<
   StoreProfilePluginOptions
 > = async (app, opts) => {
@@ -135,7 +107,7 @@ export const storeProfilePlugin: FastifyPluginAsync<
     async (request, reply) => {
       const ctx = authorize(request, reply, UPDATE);
       if (!ctx) return;
-      const input = parseInput(request.body);
+      const input = parseStoreProfileInput(request.body);
       const key = request.headers["idempotency-key"];
       if (
         !input ||
@@ -162,61 +134,78 @@ export const storeProfilePlugin: FastifyPluginAsync<
         .digest("hex");
       // Reserve, profile write, audit and replay response commit together; no
       // completed profile can be reported as failed merely because replay was not stored.
-      const result = await auditRepository.withTransaction(async (db) => {
-        const idempotency = new IdempotencyRepository(db);
-        const reserved = await idempotency.reserveIdempotencyRecord({
-          ...scope,
-          requestFingerprint: fingerprint,
-          expiresAt: new Date(Date.now() + 86_400_000).toISOString()
-        });
-        if (reserved.status === "existing") {
-          const record = reserved.record;
-          if (
-            record.requestFingerprint === fingerprint &&
-            record.status === "completed" &&
-            record.responseStatusCode === 200
-          ) {
-            return { conflict: false as const, response: record.responseBody };
-          }
-          return { conflict: true as const };
-        }
-        const profile = await repository.upsert(ctx.workspaceId, input, db);
-        await auditRepository.createAuditEvent(
-          {
-            workspaceId: ctx.workspaceId,
-            actorId: ctx.actorId,
-            action: "store_profile.upserted",
-            resourceType: "store_profile",
-            resourceId: profile.id,
-            correlationId: request.correlationId,
-            afterState: {
-              id: profile.id,
-              status: profile.status,
-              submittedFields: Object.keys(input)
+      try {
+        const result = await auditRepository.withTransaction(async (db) => {
+          const idempotency = new IdempotencyRepository(db);
+          const reserved = await idempotency.reserveIdempotencyRecord({
+            ...scope,
+            requestFingerprint: fingerprint,
+            expiresAt: new Date(Date.now() + 86_400_000).toISOString()
+          });
+          if (reserved.status === "existing") {
+            const record = reserved.record;
+            if (
+              record.requestFingerprint === fingerprint &&
+              record.status === "completed" &&
+              record.responseStatusCode === 200
+            ) {
+              return {
+                conflict: false as const,
+                response: record.responseBody
+              };
             }
-          },
-          db
-        );
-        const response = { data: profile } as unknown as JsonValue;
-        const completed = await idempotency.markIdempotencyRecordCompleted({
-          ...scope,
-          responseStatusCode: 200,
-          responseBody: response,
-          resourceId: profile.id
+            return { conflict: true as const };
+          }
+          const profile = await repository.upsert(ctx.workspaceId, input, db);
+          await auditRepository.createAuditEvent(
+            {
+              workspaceId: ctx.workspaceId,
+              actorId: ctx.actorId,
+              action: "store_profile.upserted",
+              resourceType: "store_profile",
+              resourceId: profile.id,
+              correlationId: request.correlationId,
+              afterState: {
+                id: profile.id,
+                status: profile.status,
+                submittedFields: Object.keys(input)
+              }
+            },
+            db
+          );
+          const response = { data: profile } as unknown as JsonValue;
+          const completed = await idempotency.markIdempotencyRecordCompleted({
+            ...scope,
+            responseStatusCode: 200,
+            responseBody: response,
+            resourceId: profile.id
+          });
+          if (!completed)
+            throw new Error("StoreProfile replay record was not completed");
+          return { conflict: false as const, response };
         });
-        if (!completed)
-          throw new Error("StoreProfile replay record was not completed");
-        return { conflict: false as const, response };
-      });
-      if (result.conflict)
-        return sendError(
-          request,
-          reply,
-          409,
-          "IDEMPOTENCY_CONFLICT",
-          "Idempotent request conflict."
-        );
-      return reply.code(200).send(result.response);
+        if (result.conflict)
+          return sendError(
+            request,
+            reply,
+            409,
+            "IDEMPOTENCY_CONFLICT",
+            "Idempotent request conflict."
+          );
+        return reply.code(200).send(result.response);
+      } catch (error) {
+        // withTransaction has already rolled back the row, reservation and audit.
+        if (error instanceof InvalidPrimarySalesChannelError) {
+          return sendError(
+            request,
+            reply,
+            422,
+            "VALIDATION_FAILED",
+            "Invalid StoreProfile request."
+          );
+        }
+        throw error;
+      }
     }
   );
 };
