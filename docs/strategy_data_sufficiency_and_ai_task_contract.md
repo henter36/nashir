@@ -20,7 +20,7 @@ It connects the product UX prototype to the implementation planning layer so API
 
 The following blockers are now closed or mitigated:
 
-- StoreStrategicPlan persistence.
+- StoreStrategicPlan persistence (prototype only; a durable, versioned backend plan contract and runtime remain open).
 - Campaign `productId` and `productSnapshot`.
 - CampaignContentOutput `campaignId` and `campaignSnapshot`.
 - AssetLibrary write consistency.
@@ -37,7 +37,7 @@ A useful store strategy requires enough data to distinguish facts from assumptio
 - `storeName`
 - `businessCategory`
 - `storeType`
-- `primarySalesChannel`
+- declared `salesChannels` and `primarySalesChannel`
 - `targetAudience`
 - `audienceLocation`
 - `brandTone`
@@ -78,24 +78,33 @@ A useful store strategy requires enough data to distinguish facts from assumptio
 |---|---|---:|---|---|---|---|
 | `storeName` | Identifies the commercial store in strategy and outputs. | Yes | StoreProfile | StoreStrategicPlan, CampaignBrief | Generic outputs and weak brand context. | Display label, not identity. |
 | `businessCategory` | Defines market/category assumptions. | Yes | StoreProfile | Strategy, product priorities, messaging | Poor channel and messaging recommendations. | Should use controlled categories later. |
-| `storeType` | Determines acquisition method and strategy context. | Yes | StoreProfile | Data acquisition, strategy | Wrong connector and evidence assumptions. | Examples: independent ecommerce, Instagram-first, TikTok Shop. |
-| `primarySalesChannel` | Defines main conversion destination. | Yes | StoreProfile | Channel strategy, CTA, publishing readiness | Campaign recommendations may target the wrong channel. | Must remain editable. |
-| `businessGoal` | Frames the strategic objective. | Yes | StoreProfile / user input | Strategy, campaign suggestions | Plan may optimize for the wrong outcome. | Examples: sales, awareness, retention. |
-| `monthlyMarketingBudget` | Sets channel and campaign scale. | Yes | StoreProfile / user input | Strategy, cost policy planning | Recommendations may be unrealistic. | Use ranges, not exact finance claims in V1. |
-| `averageOrderValue` | Helps estimate campaign scale and CTA urgency. | Yes | StoreProfile / user input | Strategy, budget guidance | Weak prioritization and budget logic. | Range or unknown is acceptable. |
-| `currentConversionRate` | Indicates funnel health. | Yes, may be unknown | User input / analytics later | Diagnosis, risk, next action | If missing, plan must state limitation. | Unknown is valid but lowers confidence. |
-| `targetAudience` | Defines buyer segment. | Yes | StoreProfile | Audience strategy, messaging | Generic content and poor offer fit. | V1 may use controlled age/gender/location plus notes. |
+| `storeType` | Describes the nature of the merchant's offer. | Yes | StoreProfile | Strategy and messaging | Wrong business assumptions. | Existing Store Setup choices: ready-made products, services, restaurant, etc. Do not infer acquisition topology from store type. |
+| `salesChannels` | Declared conversion destinations. | Yes | StoreProfile | Strategy and CTA | Wrong destination or unsupported connection claim. | Stable channel codes with optional merchant-entered public URLs. Not connector state. |
+| `primarySalesChannel` | Defines main conversion destination. | Yes | StoreProfile | Channel strategy, CTA, publishing readiness | Campaign recommendations may target the wrong channel. | If exactly one sales channel, select it automatically; if multiple, require explicit merchant choice for strategy completeness. Partial setup may remain incomplete. |
+| `businessGoal` | Frames the strategic objective. | Yes | Dated strategy input / user | Strategy, campaign suggestions | Plan may optimize for the wrong outcome. | Examples: sales, awareness, retention. |
+| `monthlyMarketingBudget` | Sets channel and campaign scale. | Yes | Dated strategy input / user | Strategy, cost policy planning | Recommendations may be unrealistic. | Use ranges, not exact finance claims in V1. |
+| `averageOrderValue` | Helps estimate campaign scale and CTA urgency. | Yes | Dated strategy input / user | Strategy, budget guidance | Weak prioritization and budget logic. | Range or unknown is acceptable. |
+| `currentConversionRate` | Indicates funnel health. | Yes, may be unknown | Dated strategy input / user or analytics later | Diagnosis, risk, next action | If missing, plan must state limitation. | Unknown is valid but lowers confidence. |
+| `targetAudience` | Defines buyer segment. | Yes | StoreProfile | Audience strategy, messaging | Generic content and poor offer fit. | Structured age band, gender, purchase motives; audienceLocation is separate. |
 | `audienceLocation` | Determines language, shipping, and channel context. | Yes | StoreProfile | Strategy, publishing readiness | Delivery and channel assumptions may be wrong. | Can be country/region/city band. |
 | `brandTone` | Controls language style. | Yes | StoreProfile | Messaging, content generation | Content may violate brand voice. | Must be passed to content tasks. |
 | `deliverySpeed` | Supports conversion risk and CTA promises. | Yes | StoreProfile policies | Risk review, messaging | AI may make unsafe delivery claims. | Must constrain outputs. |
 | `returnsPolicy` | Controls trust and claims. | Yes | StoreProfile policies | Risk review, messaging | Unsafe return/guarantee statements. | Must be summarized in evidence pack. |
 | `competitorUrls` | Provides comparison context. | Optional V1 | User input | Strategy, positioning | Less precise differentiation. | Connector-derived competitor data is Post-V1. |
-| `preferredChannels` | Sets campaign and content channels. | Yes | StoreProfile | Channel strategy, CampaignWizard | Campaign suggestions may not match user intent. | Channel readiness still needs review. |
+| `preferredChannels` | Sets campaign and content channels. | Yes | StoreProfile | Channel strategy, CampaignWizard | Campaign suggestions may not match user intent. | Independent of salesChannels and actual ChannelConnection. Channel readiness still needs review. |
 | products summary | Defines what can be marketed. | Yes | ProductCatalog | Product priorities, campaign suggestions | Strategy may recommend nonexistent products. | Include product count, categories, media readiness, gaps. |
 | assets summary | Defines media readiness. | Yes | AssetLibrary | Asset gaps, campaign readiness | Campaigns may be recommended without usable media. | Rights status must remain review-gated. |
 | policies summary | Defines what claims/actions are allowed. | Yes | StoreProfile policies | Risk review, messaging, publishing readiness | Unsafe claims or unsupported offers. | Must be included in evidence pack. |
 | social intelligence summary | Adds social context and content signals. | No, Post-V1 automation | SocialStoreIntelligenceReport later | Strategy refresh, content suggestions | Lower confidence for social-first stores. | V1 can show planning only. |
 | analytics performance summary | Adds performance feedback. | Optional display in V1, Post-V1 for auto refresh | Analytics later | Strategy refresh, budget guidance | Strategy cannot learn from real performance. | No automatic strategy mutation in V1. |
+
+### Approved StoreProfile boundary (2026-12-25)
+
+The expanded StoreProfile contract is the target shape for merchant-declared stable facts, audience/brand defaults and policy answers. The original five fields remain valid; optional fields may be incomplete during store setup. Strategy readiness must assess missing/unknown fields separately from profile status. The contract does not claim that the expanded runtime has been implemented.
+
+Sales destinations, one primary conversion destination and marketing preferences are distinct. StoreProfile URLs are merchant-declared, not connection or verification evidence. ChannelConnection alone owns actual authorization/connection state. Product and asset summaries are derived from the corresponding canonical services; never copy mock defaults into profile facts.
+
+Business goal, marketing-budget range, average-order-value range and current conversion range or unknown, with optional margin band, are dated strategy inputs. Each approved strategy version must snapshot their source, freshness and limitations; no estimate becomes a verified fact or updates the stable StoreProfile automatically. The detailed durable strategy contract and runtime remain a separate slice.
 
 ## 6. Strategy Output Contract
 

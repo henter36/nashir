@@ -737,12 +737,12 @@ export interface paths {
         };
         /**
          * Get store profile.
-         * @description Returns the workspace's StoreProfile. One StoreProfile per workspace in V1. Requires nashir.store_profile.read permission.
+         * @description Returns the workspace's StoreProfile. One StoreProfile per workspace in V1. Requires nashir.store_profile.read permission. Expanded optional fields are a target contract until the separately verified runtime slice is accepted.
          */
         get: operations["getStoreProfile"];
         /**
          * Upsert store profile.
-         * @description Creates or updates the workspace's StoreProfile. Requires nashir.store_profile.update permission (admin or owner). workspaceId must not be supplied in the request body. Emits audit event.
+         * @description Creates or updates the workspace's StoreProfile. Requires nashir.store_profile.update permission (admin or owner). workspaceId must not be supplied in the request body. Emits audit event. Expanded optional fields are a target contract until the separately verified runtime slice is accepted.
          */
         put: operations["upsertStoreProfile"];
         post?: never;
@@ -2255,6 +2255,7 @@ export interface components {
             data: components["schemas"]["WorkspaceMember"][];
             meta: components["schemas"]["PaginationMeta"];
         };
+        /** @description One canonical merchant-declared profile per workspace. Expanded setup fields are optional while the store is incomplete. Active status is not strategy readiness. The original response shape remains valid during rollout. */
         StoreProfile: {
             id: string;
             workspaceId: string;
@@ -2263,6 +2264,38 @@ export interface components {
             brandSummary?: string | null;
             targetMarketSummary?: string | null;
             defaultLanguage?: string | null;
+            /** @description Nature of the merchant's offer (e.g. ready-made products, services, restaurant), not a connector or sales topology. */
+            storeType?: string | null;
+            /** @description Merchant-declared activity from store setup. */
+            activity?: string | null;
+            /** @description Merchant-declared main business category. */
+            businessCategory?: string | null;
+            /** @description Merchant-declared geographic market scope. */
+            marketScope?: string | null;
+            /** @description Merchant-declared market location, independent of audience location. */
+            marketLocation?: string | null;
+            /** @description Merchant-declared sales destinations with public URLs where available. Channel codes must be unique across entries. Null means not specified; an empty array means explicitly none. Never establishes a ChannelConnection. */
+            salesChannels?: components["schemas"]["StoreProfileDeclaredSalesChannel"][] | null;
+            /** @description Primary conversion destination. Must reference a declared sales channel. Exactly one declared channel is selected automatically; with multiple channels require merchant selection (unset is permitted in partial setup). */
+            primarySalesChannel?: components["schemas"]["StoreProfileSalesChannelCode"] | null;
+            /** @description Independently selected marketing channels; neither sales destinations nor connection permissions are inferred from these preferences. */
+            preferredChannels?: components["schemas"]["StoreProfileMarketingChannelCode"][] | null;
+            /** @description Merchant-declared audience defaults; does not replace the existing free-text targetMarketSummary. */
+            targetAudience?: components["schemas"]["StoreProfileTargetAudience"] | null;
+            /** @description Merchant-declared audience location separate from market location. */
+            audienceLocation?: string | null;
+            /** @description Multiple merchant-selected brand tone descriptors; does not replace brandSummary. */
+            brandTone?: string[] | null;
+            /** @description Merchant-entered preferred words or expressions, not generated claims. */
+            useWords?: string | null;
+            /** @description Merchant-entered words or expressions to avoid. */
+            avoidWords?: string | null;
+            /** @description Merchant-declared answers to the existing policy questions; absence or needs_review never grants permission or proves asset rights. */
+            policyAnswers?: components["schemas"]["StoreProfilePolicyAnswers"] | null;
+            /** @description Merchant-declared delivery constraint; no inferred delivery promise. */
+            deliverySpeed?: string | null;
+            /** @description Merchant-declared returns constraint; no inferred guarantee. */
+            returnsPolicy?: string | null;
             /** @enum {string} */
             status: "active" | "inactive";
             /** Format: date-time */
@@ -2270,12 +2303,82 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description Target V1 setup contract. The existing five-field request remains valid. Omitted optional fields preserve existing values; explicit null clears a field. Present arrays and objects replace that field in full, not merge. On create omitted optional fields are unknown, never populated from demos. Sales channel codes must be unique; an explicitly supplied non-null primarySalesChannel must belong to the effective salesChannels list. With exactly one declared channel select it automatically, even if the primary is null. With multiple retain an existing valid primary unless explicitly cleared or changed; removal of the selected channel clears it unless one remains. With none or unknown sales channels primary is null. Preferences never populate sales channels. Server validation must enforce these cross-field rules against the effective persisted profile and return the existing 422 for invalid input. Partial setup may be saved without a primary; strategy readiness is a separate check. Expanded fields require the subsequent runtime acceptance; the current five-field runtime does not accept them yet. */
         StoreProfileUpsertRequest: {
             storeName: string;
             storeUrl?: string | null;
             brandSummary?: string | null;
             targetMarketSummary?: string | null;
             defaultLanguage?: string | null;
+            /** @description Nature of the merchant's offer (e.g. ready-made products, services, restaurant), not a connector or sales topology. */
+            storeType?: string | null;
+            /** @description Merchant-declared activity from store setup. */
+            activity?: string | null;
+            /** @description Merchant-declared main business category. */
+            businessCategory?: string | null;
+            /** @description Merchant-declared geographic market scope. */
+            marketScope?: string | null;
+            /** @description Merchant-declared market location, independent of audience location. */
+            marketLocation?: string | null;
+            /** @description Merchant-declared sales destinations with public URLs where available. Channel codes must be unique across entries. Null means not specified; an empty array means explicitly none. Never establishes a ChannelConnection. */
+            salesChannels?: components["schemas"]["StoreProfileDeclaredSalesChannel"][] | null;
+            /** @description Primary conversion destination. Must reference a declared sales channel. Exactly one declared channel is selected automatically; with multiple channels require merchant selection (unset is permitted in partial setup). */
+            primarySalesChannel?: components["schemas"]["StoreProfileSalesChannelCode"] | null;
+            /** @description Independently selected marketing channels; neither sales destinations nor connection permissions are inferred from these preferences. */
+            preferredChannels?: components["schemas"]["StoreProfileMarketingChannelCode"][] | null;
+            /** @description Merchant-declared audience defaults; does not replace the existing free-text targetMarketSummary. */
+            targetAudience?: components["schemas"]["StoreProfileTargetAudience"] | null;
+            /** @description Merchant-declared audience location separate from market location. */
+            audienceLocation?: string | null;
+            /** @description Multiple merchant-selected brand tone descriptors; does not replace brandSummary. */
+            brandTone?: string[] | null;
+            /** @description Merchant-entered preferred words or expressions, not generated claims. */
+            useWords?: string | null;
+            /** @description Merchant-entered words or expressions to avoid. */
+            avoidWords?: string | null;
+            /** @description Merchant-declared answers to the existing policy questions; absence or needs_review never grants permission or proves asset rights. */
+            policyAnswers?: components["schemas"]["StoreProfilePolicyAnswers"] | null;
+            /** @description Merchant-declared delivery constraint; no inferred delivery promise. */
+            deliverySpeed?: string | null;
+            /** @description Merchant-declared returns constraint; no inferred guarantee. */
+            returnsPolicy?: string | null;
+        };
+        /**
+         * @description Stable identifiers for the existing store setup sales choices; localized display labels are not identifiers.
+         * @enum {string}
+         */
+        StoreProfileSalesChannelCode: "online_store" | "salla" | "zid" | "shopify" | "instagram" | "tiktok" | "whatsapp" | "snapchat" | "website" | "marketplace" | "physical_pos" | "other";
+        /**
+         * @description Stable identifiers for existing store setup and campaign choices; preference does not mean connected or publishable.
+         * @enum {string}
+         */
+        StoreProfileMarketingChannelCode: "online_store" | "salla" | "zid" | "shopify" | "instagram" | "tiktok" | "whatsapp" | "snapchat" | "website" | "marketplace" | "physical_pos" | "other" | "x" | "facebook" | "linkedin" | "youtube" | "email" | "google_ads" | "meta_ads";
+        StoreProfileDeclaredSalesChannel: {
+            channel: components["schemas"]["StoreProfileSalesChannelCode"];
+            /**
+             * Format: uri
+             * @description Public merchant-entered HTTP(S) URL, optional for a physical or not-yet-specified destination. Runtime must reject userinfo/credentials and never fetch this URL merely on save.
+             */
+            url?: string | null;
+        };
+        StoreProfileTargetAudience: {
+            ageBand?: string | null;
+            gender?: string | null;
+            purchaseMotives?: string[] | null;
+        };
+        /**
+         * @description Answer to the associated merchant question, not a universal permission flag.
+         * @enum {string}
+         */
+        StoreProfilePolicyAnswer: "yes" | "no" | "needs_review";
+        /** @description Stable question identifiers corresponding to the six existing store setup questions. Missing answers remain unknown. Customer-image policy and asset-specific rights require separate human confirmation. */
+        StoreProfilePolicyAnswers: {
+            prohibitedPhrasesExist?: components["schemas"]["StoreProfilePolicyAnswer"];
+            prohibitedClaimsExist?: components["schemas"]["StoreProfilePolicyAnswer"];
+            restrictedProductsExist?: components["schemas"]["StoreProfilePolicyAnswer"];
+            customerImagePolicy?: components["schemas"]["StoreProfilePolicyAnswer"];
+            recognizableFacesAllowed?: components["schemas"]["StoreProfilePolicyAnswer"];
+            culturalOrRegulatorySensitivity?: components["schemas"]["StoreProfilePolicyAnswer"];
         };
         StoreProfileResponse: {
             data: components["schemas"]["StoreProfile"];

@@ -2256,7 +2256,7 @@ paths:
       tags:
         - StoreProfile
       summary: Get store profile.
-      description: Returns the workspace's StoreProfile. One StoreProfile per workspace in V1. Requires nashir.store_profile.read permission.
+      description: Returns the workspace's StoreProfile. One StoreProfile per workspace in V1. Requires nashir.store_profile.read permission. Expanded optional fields are a target contract until the separately verified runtime slice is accepted.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/RequestIdHeader"
@@ -2292,7 +2292,7 @@ paths:
       tags:
         - StoreProfile
       summary: Upsert store profile.
-      description: Creates or updates the workspace's StoreProfile. Requires nashir.store_profile.update permission (admin or owner). workspaceId must not be supplied in the request body. Emits audit event.
+      description: Creates or updates the workspace's StoreProfile. Requires nashir.store_profile.update permission (admin or owner). workspaceId must not be supplied in the request body. Emits audit event. Expanded optional fields are a target contract until the separately verified runtime slice is accepted.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/IdempotencyKeyHeader"
@@ -6736,6 +6736,7 @@ components:
           $ref: "#/components/schemas/PaginationMeta"
     StoreProfile:
       type: object
+      description: One canonical merchant-declared profile per workspace. Expanded setup fields are optional while the store is incomplete. Active status is not strategy readiness. The original response shape remains valid during rollout.
       required:
         - id
         - workspaceId
@@ -6766,6 +6767,106 @@ components:
           type:
             - string
             - "null"
+        storeType:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Nature of the merchant's offer (e.g. ready-made products, services, restaurant), not a connector or sales topology.
+        activity:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared activity from store setup.
+        businessCategory:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared main business category.
+        marketScope:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared geographic market scope.
+        marketLocation:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared market location, independent of audience location.
+        salesChannels:
+          anyOf:
+            - type: array
+              uniqueItems: true
+              items:
+                $ref: "#/components/schemas/StoreProfileDeclaredSalesChannel"
+            - type: "null"
+          description: Merchant-declared sales destinations with public URLs where available. Channel codes must be unique across entries. Null means not specified; an empty array means explicitly none. Never establishes a ChannelConnection.
+        primarySalesChannel:
+          anyOf:
+            - $ref: "#/components/schemas/StoreProfileSalesChannelCode"
+            - type: "null"
+          description: Primary conversion destination. Must reference a declared sales channel. Exactly one declared channel is selected automatically; with multiple channels require merchant selection (unset is permitted in partial setup).
+        preferredChannels:
+          anyOf:
+            - type: array
+              uniqueItems: true
+              items:
+                $ref: "#/components/schemas/StoreProfileMarketingChannelCode"
+            - type: "null"
+          description: Independently selected marketing channels; neither sales destinations nor connection permissions are inferred from these preferences.
+        targetAudience:
+          anyOf:
+            - $ref: "#/components/schemas/StoreProfileTargetAudience"
+            - type: "null"
+          description: Merchant-declared audience defaults; does not replace the existing free-text targetMarketSummary.
+        audienceLocation:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared audience location separate from market location.
+        brandTone:
+          anyOf:
+            - type: array
+              uniqueItems: true
+              items:
+                type: string
+                minLength: 1
+            - type: "null"
+          description: Multiple merchant-selected brand tone descriptors; does not replace brandSummary.
+        useWords:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-entered preferred words or expressions, not generated claims.
+        avoidWords:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-entered words or expressions to avoid.
+        policyAnswers:
+          anyOf:
+            - $ref: "#/components/schemas/StoreProfilePolicyAnswers"
+            - type: "null"
+          description: Merchant-declared answers to the existing policy questions; absence or needs_review never grants permission or proves asset rights.
+        deliverySpeed:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared delivery constraint; no inferred delivery promise.
+        returnsPolicy:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared returns constraint; no inferred guarantee.
         status:
           type: string
           enum:
@@ -6779,6 +6880,23 @@ components:
           format: date-time
     StoreProfileUpsertRequest:
       type: object
+      additionalProperties: false
+      description: >
+        Target V1 setup contract. The existing five-field request remains valid.
+        Omitted optional fields preserve existing values; explicit null clears a
+        field. Present arrays and objects replace that field in full, not merge.
+        On create omitted optional fields are unknown, never populated from demos.
+        Sales channel codes must be unique; an explicitly supplied non-null
+        primarySalesChannel must belong to the effective salesChannels list.
+        With exactly one declared channel select it automatically, even if the primary is null. With multiple
+        retain an existing valid primary unless explicitly cleared or changed;
+        removal of the selected channel clears it unless one remains. With none
+        or unknown sales channels primary is null. Preferences never populate
+        sales channels. Server validation must enforce these cross-field rules
+        against the effective persisted profile and return the existing 422
+        for invalid input. Partial setup may be saved without a primary; strategy
+        readiness is a separate check. Expanded fields require the subsequent
+        runtime acceptance; the current five-field runtime does not accept them yet.
       required:
         - storeName
       properties:
@@ -6801,6 +6919,206 @@ components:
           type:
             - string
             - "null"
+        storeType:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Nature of the merchant's offer (e.g. ready-made products, services, restaurant), not a connector or sales topology.
+        activity:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared activity from store setup.
+        businessCategory:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared main business category.
+        marketScope:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared geographic market scope.
+        marketLocation:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared market location, independent of audience location.
+        salesChannels:
+          anyOf:
+            - type: array
+              uniqueItems: true
+              items:
+                $ref: "#/components/schemas/StoreProfileDeclaredSalesChannel"
+            - type: "null"
+          description: Merchant-declared sales destinations with public URLs where available. Channel codes must be unique across entries. Null means not specified; an empty array means explicitly none. Never establishes a ChannelConnection.
+        primarySalesChannel:
+          anyOf:
+            - $ref: "#/components/schemas/StoreProfileSalesChannelCode"
+            - type: "null"
+          description: Primary conversion destination. Must reference a declared sales channel. Exactly one declared channel is selected automatically; with multiple channels require merchant selection (unset is permitted in partial setup).
+        preferredChannels:
+          anyOf:
+            - type: array
+              uniqueItems: true
+              items:
+                $ref: "#/components/schemas/StoreProfileMarketingChannelCode"
+            - type: "null"
+          description: Independently selected marketing channels; neither sales destinations nor connection permissions are inferred from these preferences.
+        targetAudience:
+          anyOf:
+            - $ref: "#/components/schemas/StoreProfileTargetAudience"
+            - type: "null"
+          description: Merchant-declared audience defaults; does not replace the existing free-text targetMarketSummary.
+        audienceLocation:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared audience location separate from market location.
+        brandTone:
+          anyOf:
+            - type: array
+              uniqueItems: true
+              items:
+                type: string
+                minLength: 1
+            - type: "null"
+          description: Multiple merchant-selected brand tone descriptors; does not replace brandSummary.
+        useWords:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-entered preferred words or expressions, not generated claims.
+        avoidWords:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-entered words or expressions to avoid.
+        policyAnswers:
+          anyOf:
+            - $ref: "#/components/schemas/StoreProfilePolicyAnswers"
+            - type: "null"
+          description: Merchant-declared answers to the existing policy questions; absence or needs_review never grants permission or proves asset rights.
+        deliverySpeed:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared delivery constraint; no inferred delivery promise.
+        returnsPolicy:
+          type:
+            - string
+            - "null"
+          minLength: 1
+          description: Merchant-declared returns constraint; no inferred guarantee.
+    StoreProfileSalesChannelCode:
+      type: string
+      description: Stable identifiers for the existing store setup sales choices; localized display labels are not identifiers.
+      enum:
+        - online_store
+        - salla
+        - zid
+        - shopify
+        - instagram
+        - tiktok
+        - whatsapp
+        - snapchat
+        - website
+        - marketplace
+        - physical_pos
+        - other
+    StoreProfileMarketingChannelCode:
+      type: string
+      description: Stable identifiers for existing store setup and campaign choices; preference does not mean connected or publishable.
+      enum:
+        - online_store
+        - salla
+        - zid
+        - shopify
+        - instagram
+        - tiktok
+        - whatsapp
+        - snapchat
+        - website
+        - marketplace
+        - physical_pos
+        - other
+        - x
+        - facebook
+        - linkedin
+        - youtube
+        - email
+        - google_ads
+        - meta_ads
+    StoreProfileDeclaredSalesChannel:
+      type: object
+      additionalProperties: false
+      required:
+        - channel
+      properties:
+        channel:
+          $ref: "#/components/schemas/StoreProfileSalesChannelCode"
+        url:
+          type:
+            - string
+            - "null"
+          format: uri
+          pattern: '^https?://'
+          description: Public merchant-entered HTTP(S) URL, optional for a physical or not-yet-specified destination. Runtime must reject userinfo/credentials and never fetch this URL merely on save.
+    StoreProfileTargetAudience:
+      type: object
+      additionalProperties: false
+      properties:
+        ageBand:
+          type:
+            - string
+            - "null"
+          minLength: 1
+        gender:
+          type:
+            - string
+            - "null"
+          minLength: 1
+        purchaseMotives:
+          type:
+            - array
+            - "null"
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+    StoreProfilePolicyAnswer:
+      type: string
+      enum:
+        - "yes"
+        - "no"
+        - needs_review
+      description: Answer to the associated merchant question, not a universal permission flag.
+    StoreProfilePolicyAnswers:
+      type: object
+      additionalProperties: false
+      description: Stable question identifiers corresponding to the six existing store setup questions. Missing answers remain unknown. Customer-image policy and asset-specific rights require separate human confirmation.
+      properties:
+        prohibitedPhrasesExist:
+          $ref: "#/components/schemas/StoreProfilePolicyAnswer"
+        prohibitedClaimsExist:
+          $ref: "#/components/schemas/StoreProfilePolicyAnswer"
+        restrictedProductsExist:
+          $ref: "#/components/schemas/StoreProfilePolicyAnswer"
+        customerImagePolicy:
+          $ref: "#/components/schemas/StoreProfilePolicyAnswer"
+        recognizableFacesAllowed:
+          $ref: "#/components/schemas/StoreProfilePolicyAnswer"
+        culturalOrRegulatorySensitivity:
+          $ref: "#/components/schemas/StoreProfilePolicyAnswer"
     StoreProfileResponse:
       type: object
       required:
