@@ -177,6 +177,30 @@ function buildAssetGaps(products = [], assets = []) {
   return gaps;
 }
 
+function describeAssetGap(configured, selectedAsset, assetGaps) {
+  if (configured) {
+    return { productName: "مثال تجريبي", missingType: "غير متحقق", reason: "خدمة الأصول غير متصلة بعد.", priority: "غير محسوبة" };
+  }
+  if (selectedAsset?.linkedType === "product") {
+    return assetGaps.find((gap) => gap.productName === selectedAsset.linkedName) || {
+      productName: selectedAsset.linkedName || "منتج غير محدد",
+      missingType: "لا يوجد نقص واضح",
+      reason: "الأصل الحالي مرتبط بمنتج ويمكن استخدامه بعد مراجعة الحالة والحقوق.",
+      priority: selectedAsset.rightsStatus === "allowed" ? "متوسطة" : "مرتفعة",
+    };
+  }
+  return {
+    productName: "أصل عام يمكن ربطه لاحقًا",
+    missingType: "ربط بمنتج",
+    reason: "الأصل غير مرتبط بمنتج محدد ويمكن اختياره لاحقًا حسب الحملة.",
+    priority: "منخفضة",
+  };
+}
+
+function getStoredAssetLabel(asset) {
+  return asset?.id ? "نعم" : "مرجع الأصل غير متوفر";
+}
+
 export default function AssetLibraryPage() {
   const catalog = useProductCatalogSource();
   const { configured, products } = catalog;
@@ -238,19 +262,8 @@ export default function AssetLibraryPage() {
 
   const SelectedIcon = typeMap[selectedAsset.type]?.icon || FileText;
   const assetGaps = useMemo(() => configured ? [] : buildAssetGaps(products, assets), [configured, products, assets]);
-  const selectedAssetGap = configured ? { productName: "مثال تجريبي", missingType: "غير متحقق", reason: "خدمة الأصول غير متصلة بعد.", priority: "غير محسوبة" } : selectedAsset?.linkedType === "product"
-    ? assetGaps.find((gap) => gap.productName === selectedAsset.linkedName) || {
-      productName: selectedAsset.linkedName || "منتج غير محدد",
-      missingType: "لا يوجد نقص واضح",
-      reason: "الأصل الحالي مرتبط بمنتج ويمكن استخدامه بعد مراجعة الحالة والحقوق.",
-      priority: selectedAsset.rightsStatus === "allowed" ? "متوسطة" : "مرتفعة",
-    }
-    : {
-      productName: "أصل عام يمكن ربطه لاحقًا",
-      missingType: "ربط بمنتج",
-      reason: "الأصل غير مرتبط بمنتج محدد ويمكن اختياره لاحقًا حسب الحملة.",
-      priority: "منخفضة",
-    };
+  const selectedAssetGap = describeAssetGap(configured, selectedAsset, assetGaps);
+  const storedAssetLabel = configured ? "مثال غير محفوظ بالخادم" : getStoredAssetLabel(selectedAsset);
 
   const saveAssetDraft = () => {
     if (configured) { setAssetNotice("حفظ الأصول غير متصل بالخادم بعد."); return; }
@@ -534,7 +547,7 @@ export default function AssetLibraryPage() {
           <Info label="قناة الاستخدام" value={selectedAsset.channel || "غير محدد"} />
           <Info label="الحجم" value={selectedAsset.size} />
           <Info label="آخر تحديث" value={selectedAsset.updatedAt} />
-          <Info label="محفوظ في مكتبة الأصول" value={configured ? "مثال غير محفوظ بالخادم" : selectedAsset?.id ? "نعم" : "مرجع الأصل غير متوفر"} />
+          <Info label="محفوظ في مكتبة الأصول" value={storedAssetLabel} />
 
           <div className="detail-section">
             <h3>تحديث الربط</h3>

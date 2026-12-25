@@ -3,9 +3,12 @@ from playwright.sync_api import sync_playwright, expect
 from urllib.parse import urlparse, parse_qs
 import os
 
-products = [{"productId":"live-a","workspaceId":"workspace-a","name":"REAL-CATALOG-ONE","category":"اختبار","price":99,"status":"active","version":"1","createdAt":"2026-12-25T00:00:00Z","updatedAt":"2026-12-25T00:00:00Z","stockStatus":"available"},
-            {"productId":"live-b","workspaceId":"workspace-a","name":"REAL-CATALOG-TWO","category":"اختبار","price":0,"status":"active","version":"1","createdAt":"2026-12-25T00:00:00Z","updatedAt":"2026-12-25T00:00:00Z","stockStatus":"available"}]
-profile = {"id":"profile-a","workspaceId":"workspace-a","storeName":"REAL STORE","storeUrl":None,"brandSummary":None,"targetMarketSummary":None,"defaultLanguage":"ar","status":"active","createdAt":"2026-12-25T00:00:00Z","updatedAt":"2026-12-25T00:00:00Z"}
+FIXTURE_TIMESTAMP = "2026-12-25T00:00:00Z"
+PRODUCT_PICKER = ".product-picker-row select"
+
+products = [{"productId":"live-a","workspaceId":"workspace-a","name":"REAL-CATALOG-ONE","category":"اختبار","price":99,"status":"active","version":"1","createdAt":FIXTURE_TIMESTAMP,"updatedAt":FIXTURE_TIMESTAMP,"stockStatus":"available"},
+            {"productId":"live-b","workspaceId":"workspace-a","name":"REAL-CATALOG-TWO","category":"اختبار","price":0,"status":"active","version":"1","createdAt":FIXTURE_TIMESTAMP,"updatedAt":FIXTURE_TIMESTAMP,"stockStatus":"available"}]
+profile = {"id":"profile-a","workspaceId":"workspace-a","storeName":"REAL STORE","storeUrl":None,"brandSummary":None,"targetMarketSummary":None,"defaultLanguage":"ar","status":"active","createdAt":FIXTURE_TIMESTAMP,"updatedAt":FIXTURE_TIMESTAMP}
 mode = {"fail":False,"empty":False}
 calls=[]
 errors=[]
@@ -21,12 +24,15 @@ def handler(route):
         return route.fulfill(status=503,json={"errorCode":"service.unavailable"})
     if request.method=="POST":
         data=request.post_data_json
-        new={**products[0], "productId":"created-from-wizard","name":data["name"],"version":"1"}
+        base_product = next(iter(products), None)
+        if base_product is None:
+            raise AssertionError("Expected pre-seeded test product")
+        new={**base_product, "productId":"created-from-wizard","name":data["name"],"version":"1"}
         products.insert(0,new)
         return route.fulfill(status=201,json={"product":new})
     if request.method!="GET": raise AssertionError(request.method)
     rows=[] if mode["empty"] else products
-    cursor=parse_qs(parsed.query).get("cursor",[None])[0]
+    cursor=next(iter(parse_qs(parsed.query).get("cursor", [])), None)
     if cursor=="tail":
         return route.fulfill(status=200,json={"products":rows[1:],"count":len(rows[1:]),"hasMore":False,"nextCursor":None})
     return route.fulfill(status=200,json={"products":rows[:1],"count":min(len(rows),1),"hasMore":len(rows)>1,"nextCursor":"tail" if len(rows)>1 else None})
@@ -45,8 +51,8 @@ with sync_playwright() as p:
     print("PASS dashboard real count and no mock")
     nav("معالج الحملات")
     expect(page.locator(".product-picker-row select option")).to_have_count(3)
-    expect(page.locator(".product-picker-row select")).to_have_value("")
-    expect(page.locator(".product-picker-row select")).to_contain_text("REAL-CATALOG-TWO")
+    expect(page.locator(PRODUCT_PICKER)).to_have_value("")
+    expect(page.locator(PRODUCT_PICKER)).to_contain_text("REAL-CATALOG-TWO")
     expect(page.locator("body")).not_to_contain_text("MOCK-DO-NOT-USE")
     print("PASS wizard paginated actual selection")
     page.get_by_role("button",name="إضافة منتج سريع").click()
@@ -55,14 +61,14 @@ with sync_playwright() as p:
     # Field is a wrapping label, inspected by text.
     page.locator(".product-catalog-page").get_by_text("اسم المنتج",exact=True).locator("..").locator("input").fill("CREATED-FROM-WIZARD")
     page.locator(".product-catalog-page").get_by_role("button",name="إضافة المنتج",exact=True).click()
-    expect(page.locator(".product-picker-row select")).to_have_value("created-from-wizard")
+    expect(page.locator(PRODUCT_PICKER)).to_have_value("created-from-wizard")
     print("PASS embedded catalog actual API create and selected exact id")
     nav("استوديو تحليل المنتج")
     expect(page.locator(".catalog-selector-card select")).to_contain_text("CREATED-FROM-WIZARD")
     page.locator(".catalog-selector-card select").select_option("live-b")
     expect(page.get_by_role("button",name="تحليل المنتج",exact=True)).to_be_disabled()
     page.get_by_role("button",name="استخدام المنتج في معالج الحملات").click()
-    expect(page.locator(".product-picker-row select")).to_have_value("live-b")
+    expect(page.locator(PRODUCT_PICKER)).to_have_value("live-b")
     print("PASS intelligence real selection transfer and simulated analysis blocked")
     nav("مكتبة الأصول")
     expect(page.get_by_text("كتالوج المنتجات الفعلي: 3 منتج محفوظ في مساحة العمل.",exact=True)).to_be_visible()
@@ -73,7 +79,7 @@ with sync_playwright() as p:
     nav("إعداد المتجر")
     expect(page.get_by_text("الحالة: نشط",exact=True)).to_be_visible()
     page.get_by_role("button",name="الانتقال إلى معالج الحملات").click()
-    expect(page.locator(".product-picker-row select")).to_contain_text("CREATED-FROM-WIZARD")
+    expect(page.locator(PRODUCT_PICKER)).to_contain_text("CREATED-FROM-WIZARD")
     print("PASS store setup to campaign navigation")
     mode["fail"]=True
     nav("لوحة التحكم")

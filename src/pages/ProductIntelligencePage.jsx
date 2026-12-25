@@ -205,6 +205,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
         ["الأصول المرتبطة", linkedAssets.length ? `${linkedAssets.length} أصل` : "لا توجد أصول مرتبطة"],
       ]
     : [];
+  const emptyProductUnderstanding = configured ? [] : demoProductUnderstanding;
   const productUnderstandingRows = selectedProduct
     ? [
         ["نوع المنتج", selectedProduct.name || "منتج من الكتالوج"],
@@ -214,7 +215,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
         ["نقطة البيع الأساسية", (selectedProduct.flags || [])[0] || "تحتاج تحديدًا من بيانات المنتج."],
         ["الأسئلة الناقصة", selectedProduct.videoUrl ? "الخامة، المقاسات، وسعر العرض." : "الخامة، المقاسات، الفيديو، وسعر العرض."],
       ]
-    : configured ? [] : demoProductUnderstanding;
+    : emptyProductUnderstanding;
   const analysisReadiness = selectedProduct
     ? [
         ["المنتج محدد", true, "تم اختيار منتج من الكتالوج."],

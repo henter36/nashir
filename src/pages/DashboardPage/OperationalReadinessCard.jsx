@@ -2,6 +2,17 @@ import { Store } from "lucide-react";
 import { CardHeader, InfoRow } from "./components.jsx";
 import { formatPlanStatus } from "./helpers.js";
 
+function formatCatalogStatus(status, count) {
+  if (status === "loading") return "جاري التحميل";
+  if (status === "failed") return "غير متاح";
+  return count ? `${count} عناصر` : "لا توجد منتجات محفوظة بعد";
+}
+
+function formatReadinessSummary(avgReadiness) {
+  if (avgReadiness == null) return "غير محسوبة";
+  return avgReadiness >= 70 ? "جيد، لكن غير مكتمل" : "يحتاج استكمال";
+}
+
 export default function OperationalReadinessCard({
   avgReadiness = 0,
   latestStrategicPlan = null,
@@ -21,7 +32,7 @@ export default function OperationalReadinessCard({
     ],
     [
       "كتالوج المنتجات",
-      productCatalogStatus === "loading" ? "جاري التحميل" : productCatalogStatus === "failed" ? "غير متاح" : products.length ? `${products.length} عناصر` : "لا توجد منتجات محفوظة بعد",
+      formatCatalogStatus(productCatalogStatus, products.length),
       products.length ? "green" : "amber",
     ],
     [
@@ -47,7 +58,7 @@ export default function OperationalReadinessCard({
       <div className="readiness-summary">
         <div className="ring">{avgReadiness == null ? "—" : `${avgReadiness}%`}</div>
         <div>
-          <strong>{avgReadiness == null ? "غير محسوبة" : avgReadiness >= 70 ? "جيد، لكن غير مكتمل" : "يحتاج استكمال"}</strong>
+          <strong>{formatReadinessSummary(avgReadiness)}</strong>
           <span>{avgReadiness == null ? "لا تتوفر بيانات تشغيلية مكتملة من الخادم." : "المنتجات والمصادر جاهزة مبدئيًا، والأصول تحتاج مراجعة حقوق."}</span>
         </div>
       </div>

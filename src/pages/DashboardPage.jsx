@@ -150,10 +150,11 @@ export default function DashboardPage({
   ];
   const channelSet = new Set(campaignList.flatMap((campaign) => campaign.channels || (campaign.channel ? [campaign.channel] : [])));
   const readyContent = contentItems.filter((item) => item.status === "ready" || item.approval === "approved").length;
+  const emptyCatalogMessage = configured && catalog.status !== "ready" ? "لم يتم التحقق من الكتالوج بعد." : "لا توجد منتجات محفوظة بعد.";
   const priorityGaps = [
     !latestStrategicPlan ? "لا توجد خطة استراتيجية محفوظة بعد." : "",
     !campaignList.length ? "لا توجد حملات محفوظة بعد." : "",
-    !products.length ? (configured && catalog.status !== "ready" ? "لم يتم التحقق من الكتالوج بعد." : "لا توجد منتجات محفوظة بعد.") : "",
+    !products.length ? emptyCatalogMessage : "",
     !assets.length ? "لا توجد أصول محفوظة بعد." : "",
   ].filter(Boolean);
   const priorities = [
