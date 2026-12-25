@@ -17,7 +17,8 @@ import {
   refreshDashboardSummary,
 } from "../utils/campaignAnalyticsStore.js";
 import { readLatestStoreStrategicPlan } from "../utils/storeStrategicPlanStore.js";
-import { readProductCatalog } from "../utils/productCatalogStore.js";
+import { useProductCatalogSource } from "../utils/useProductCatalogSource.js";
+import ProductCatalogSourceNotice from "../components/ui/ProductCatalogSourceNotice.jsx";
 import { readAssetLibrary } from "../utils/assetLibraryStore.js";
 import { readCampaignContent } from "../utils/campaignContentStore.js";
 
@@ -49,17 +50,19 @@ export default function DashboardPage({
   onOpenPublishingQueue = () => {},
   onOpenMultiPlatform = () => {},
 }) {
+  const catalog = useProductCatalogSource();
+  const { configured, products } = catalog;
   const [period, setPeriod] = useState("آخر 7 أيام");
-  const [campaignList, setCampaignList] = useState(() => readCampaigns([]));
-  const [campaignMetrics, setCampaignMetrics] = useState(() => readCampaignMetrics([]));
-  const [products, setProducts] = useState(() => readProductCatalog([]));
-  const [assets, setAssets] = useState(() => readAssetLibrary([]));
-  const [contentItems, setContentItems] = useState(() => readCampaignContent([]));
+  const [campaignList, setCampaignList] = useState(() => configured ? [] : readCampaigns([]));
+  const [campaignMetrics, setCampaignMetrics] = useState(() => configured ? [] : readCampaignMetrics([]));
+  const [assets, setAssets] = useState(() => configured ? [] : readAssetLibrary([]));
+  const [contentItems, setContentItems] = useState(() => configured ? [] : readCampaignContent([]));
   const [latestStrategicPlan, setLatestStrategicPlan] = useState(() =>
-    readLatestStoreStrategicPlan(null)
+    configured ? null : readLatestStoreStrategicPlan(null)
   );
 
   useEffect(() => {
+    if (configured) return;
     const reloadDashboard = () => {
       const nextCampaigns = readCampaigns([]);
       const nextMetrics = readCampaignMetrics([]);
@@ -67,7 +70,6 @@ export default function DashboardPage({
       refreshDashboardSummary(nextCampaigns, nextMetrics);
       setCampaignList(nextCampaigns);
       setCampaignMetrics(nextMetrics);
-      setProducts(readProductCatalog([]));
       setAssets(readAssetLibrary([]));
       setContentItems(readCampaignContent([]));
       setLatestStrategicPlan(readLatestStoreStrategicPlan(null));
@@ -94,7 +96,7 @@ export default function DashboardPage({
       window.removeEventListener("nashir-asset-library-updated", reloadDashboard);
       window.removeEventListener("nashir-campaign-content-updated", reloadDashboard);
     };
-  }, []);
+  }, [configured]);
 
   const quickActions = useMemo(
     () => [
@@ -148,10 +150,11 @@ export default function DashboardPage({
   ];
   const channelSet = new Set(campaignList.flatMap((campaign) => campaign.channels || (campaign.channel ? [campaign.channel] : [])));
   const readyContent = contentItems.filter((item) => item.status === "ready" || item.approval === "approved").length;
+  const emptyCatalogMessage = configured && catalog.status !== "ready" ? "لم يتم التحقق من الكتالوج بعد." : "لا توجد منتجات محفوظة بعد.";
   const priorityGaps = [
     !latestStrategicPlan ? "لا توجد خطة استراتيجية محفوظة بعد." : "",
     !campaignList.length ? "لا توجد حملات محفوظة بعد." : "",
-    !products.length ? "لا توجد منتجات محفوظة بعد." : "",
+    !products.length ? emptyCatalogMessage : "",
     !assets.length ? "لا توجد أصول محفوظة بعد." : "",
   ].filter(Boolean);
   const priorities = [
@@ -205,28 +208,28 @@ export default function DashboardPage({
   const dashboardKpis = [
     {
       title: "الحملات النشطة",
-      value: String(campaignList.length),
+      value: configured ? "غير متصل" : String(campaignList.length),
       subtitle: campaignList.length ? `${summary.reviewCampaigns} تحتاج متابعة` : "لا توجد حملات محفوظة بعد.",
       tone: "green",
       icon: Megaphone,
     },
     {
       title: "محتوى ينتظر اعتمادًا",
-      value: String(needsReviewContent),
+      value: configured ? "غير متصل" : String(needsReviewContent),
       subtitle: contentItems.length ? "راجع قبل الجدولة" : "لا توجد مخرجات محفوظة بعد",
       tone: "amber",
       icon: AlertTriangle,
     },
     {
       title: "أصول غير مؤكدة",
-      value: String(unconfirmedAssets),
+      value: configured ? "غير متصل" : String(unconfirmedAssets),
       subtitle: assets.length ? "حقوق استخدام تحتاج مراجعة" : "لا توجد أصول محفوظة بعد",
       tone: "blue",
       icon: FolderOpen,
     },
     {
       title: "جاهزية التشغيل",
-      value: `${operationalReadiness || 0}%`,
+      value: configured ? "غير محسوبة" : `${operationalReadiness || 0}%`,
       subtitle: latestStrategicPlan ? "من بيانات النموذج الأولي" : "لا توجد خطة استراتيجية محفوظة بعد.",
       tone: "green",
       icon: Store,
@@ -234,6 +237,7 @@ export default function DashboardPage({
   ];
 
   const strategicSummary = useMemo(() => {
+    if (configured) return { growthReadiness: "غير محسوبة", opportunity: "لم تُربط خدمة الاستراتيجية بعد.", risk: "لا يمكن قياس المخاطر من الكتالوج وحده.", nextAction: "استكمل إعداد المتجر.", status: "غير متصلة بالخادم" };
     const planJson = latestStrategicPlan?.planJson || {};
     const findFact = (rows, label) => {
       const found = Array.isArray(rows)
@@ -271,13 +275,14 @@ export default function DashboardPage({
         : "ابدأ من إعداد المتجر لحفظ خطة استراتيجية.",
       status: "لا توجد خطة استراتيجية محفوظة بعد.",
     };
-  }, [latestStrategicPlan, priorityGaps, products, summary.avgReadiness, summary.reviewCampaigns]);
+  }, [configured, latestStrategicPlan, priorityGaps, products, summary.avgReadiness, summary.reviewCampaigns]);
 
   return (
     <main className="dashboard-grid-page" dir="rtl">
       <style>{styles}</style>
 
       <DashboardHero period={period} onPeriodChange={setPeriod} onCreateCampaign={onCreateCampaign} />
+      <ProductCatalogSourceNotice source={catalog} note="المنتجات فقط مرتبطة بالخادم. بقية مؤشرات اللوحة غير متصلة بعد ولا تمثل نتائج فعلية." />
       <GuidanceCard />
       <KpiGrid kpis={dashboardKpis} period={period} />
       <StrategicSummaryCard strategicSummary={strategicSummary} latestStrategicPlan={latestStrategicPlan} />
@@ -307,9 +312,10 @@ export default function DashboardPage({
       <SectionTitle title="التنبيهات والتوصيات" description="قرارات تشغيلية تحتاج مراجعة قبل توسيع الحملات." />
       <section className="support-row">
         <OperationalReadinessCard
-          avgReadiness={summary.avgReadiness}
+          avgReadiness={configured ? null : summary.avgReadiness}
           latestStrategicPlan={latestStrategicPlan}
           products={products}
+          productCatalogStatus={configured ? catalog.status : undefined}
           campaignList={campaignList}
           assets={assets}
           unconfirmedAssets={unconfirmedAssets}

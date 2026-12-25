@@ -15,7 +15,8 @@ import {
   Sparkles,
   Truck,
 } from "lucide-react";
-import { readProductCatalog } from "../utils/productCatalogStore.js";
+import { useProductCatalogSource } from "../utils/useProductCatalogSource.js";
+import ProductCatalogSourceNotice from "../components/ui/ProductCatalogSourceNotice.jsx";
 import { readAssetLibrary } from "../utils/assetLibraryStore.js";
 import "./ProductIntelligencePage.css";
 
@@ -181,14 +182,15 @@ function ScoreBar({ label, value }) {
 }
 
 export default function ProductIntelligencePage({ onNavigate }) {
-  const [products, setProducts] = useState(() => readProductCatalog([]));
-  const [assets, setAssets] = useState(() => readAssetLibrary([]));
-  const [selectedProductKey, setSelectedProductKey] = useState(() => readProductCatalog([])[0]?.id || "");
+  const catalog = useProductCatalogSource();
+  const { configured, products } = catalog;
+  const [assets, setAssets] = useState(() => configured ? [] : readAssetLibrary([]));
+  const [selectedProductKey, setSelectedProductKey] = useState("");
   const [inputMode, setInputMode] = useState("image");
   const [hasAnalysis, setHasAnalysis] = useState(false);
   const [notice, setNotice] = useState("");
 
-  const selectedProduct = products.find((product) => product.id === selectedProductKey) || products[0] || null;
+  const selectedProduct = products.find((product) => product.id === selectedProductKey) || (!selectedProductKey ? products[0] : null) || null;
   const linkedAssets = selectedProduct
     ? assets.filter((asset) => asset.linkedName === selectedProduct.name || asset["linkedProduct" + "Id"] === selectedProduct.id)
     : [];
@@ -196,13 +198,14 @@ export default function ProductIntelligencePage({ onNavigate }) {
     ? [
         ["اسم المنتج", selectedProduct.name || "غير محدد"],
         ["التصنيف", selectedProduct.category || "غير محدد"],
-        ["السعر", selectedProduct.price || "غير محدد"],
+        ["السعر", selectedProduct.price ?? "غير محدد"],
         ["وصف مختصر", selectedProduct.description || "غير محدد"],
         ["حالة الصورة", selectedProduct.imageUrl ? "صورة متاحة" : "تحتاج صورة"],
         ["حالة الفيديو", selectedProduct.videoUrl ? "فيديو متاح" : "اختياري أو غير متاح"],
         ["الأصول المرتبطة", linkedAssets.length ? `${linkedAssets.length} أصل` : "لا توجد أصول مرتبطة"],
       ]
     : [];
+  const emptyProductUnderstanding = configured ? [] : demoProductUnderstanding;
   const productUnderstandingRows = selectedProduct
     ? [
         ["نوع المنتج", selectedProduct.name || "منتج من الكتالوج"],
@@ -212,7 +215,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
         ["نقطة البيع الأساسية", (selectedProduct.flags || [])[0] || "تحتاج تحديدًا من بيانات المنتج."],
         ["الأسئلة الناقصة", selectedProduct.videoUrl ? "الخامة، المقاسات، وسعر العرض." : "الخامة، المقاسات، الفيديو، وسعر العرض."],
       ]
-    : demoProductUnderstanding;
+    : emptyProductUnderstanding;
   const analysisReadiness = selectedProduct
     ? [
         ["المنتج محدد", true, "تم اختيار منتج من الكتالوج."],
@@ -228,11 +231,9 @@ export default function ProductIntelligencePage({ onNavigate }) {
     : [];
 
   useEffect(() => {
+    if (configured) return;
     const refresh = () => {
-      const nextProducts = readProductCatalog([]);
-      setProducts(nextProducts);
       setAssets(readAssetLibrary([]));
-      setSelectedProductKey((current) => current || nextProducts[0]?.id || "");
     };
 
     window.addEventListener("focus", refresh);
@@ -246,7 +247,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
       window.removeEventListener("nashir-product-catalog-updated", refresh);
       window.removeEventListener("nashir-asset-library-updated", refresh);
     };
-  }, []);
+  }, [configured]);
 
   const handlePrototypeAction = (message) => {
     setNotice(message);
@@ -275,6 +276,8 @@ export default function ProductIntelligencePage({ onNavigate }) {
         <Badge tone="amber">Prototype / لا يوجد تحليل فعلي بعد</Badge>
       </section>
 
+      <ProductCatalogSourceNotice source={catalog} note="تُعرض بيانات المنتجات الفعلية، ولا يتم تشغيل التحليل أو استخدام نتائج تجريبية على أنها نتائج حقيقية." />
+      {configured && selectedProduct && <button type="button" className="primary-action" onClick={() => handlePrototypeNavigate("campaigns", { campaignOrigin: "product-intelligence", productId: selectedProduct.id })}>استخدام المنتج في معالج الحملات</button>}
       <section className="progress-strip" aria-label="مسار تحليل المنتج">
         {["إدخال", "فهم", "قرار", "إنتاج", "ربط بالحملة"].map((stage, index) => (
           <div key={stage} className={index <= (hasAnalysis ? 4 : 0) ? "active" : ""}>
@@ -309,7 +312,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
           ) : (
             <div className="warning-panel">
               <AlertTriangle size={18} />
-              لا توجد منتجات في الكتالوج. أضف منتجًا من إعداد المتجر أو كتالوج المنتجات.
+              {configured && catalog.status !== "ready" ? "تعذر التحقق من المنتجات أو يجري تحميلها." : "لا توجد منتجات في الكتالوج. أضف منتجًا من إعداد المتجر أو كتالوج المنتجات."}
             </div>
           )}
         </div>
@@ -351,7 +354,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
               <input placeholder="https://example.com/product-demo" />
             </label>
           )}
-          <button type="button" className="primary-action" onClick={() => {
+          <button type="button" className="primary-action" disabled={configured || !selectedProduct} onClick={() => {
             setHasAnalysis(true);
             setNotice(selectedProduct ? "تحليل تجريبي داخل النموذج الأولي — لا يوجد استدعاء نموذج ذكاء اصطناعي حقيقي." : "اختر منتجًا من الكتالوج أولًا.");
           }}>
@@ -633,7 +636,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
               </div>
             </div>
             <div className="next-buttons">
-              <button type="button" onClick={() => handlePrototypeNavigate("campaigns", { campaignOrigin: "product-intelligence" })}><Megaphone size={16} /> إنشاء حملة من هذا المنتج</button>
+              <button type="button" onClick={() => handlePrototypeNavigate("campaigns", { campaignOrigin: "product-intelligence", productId: selectedProduct?.id })}><Megaphone size={16} /> إنشاء حملة من هذا المنتج</button>
               <button type="button" onClick={() => handlePrototypeNavigate("content")}><BarChart3 size={16} /> إنشاء محتوى فقط</button>
               <button type="button" className="secondary" onClick={() => handlePrototypeAction("حفظ التقرير غير مفعل في النموذج التجريبي.")}><FileText size={16} /> حفظ كتقرير</button>
               <button type="button" className="secondary" onClick={() => handlePrototypeAction("البحث عن الموردين يتطلب تكاملًا خارجيًا وتحققًا لاحقًا.")}><Truck size={16} /> البحث عن موردين لاحقًا</button>

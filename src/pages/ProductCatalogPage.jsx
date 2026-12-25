@@ -68,7 +68,7 @@ function draftFromProduct(product) {
   };
 }
 
-export default function ProductCatalogPage({ embedded = false } = {}) {
+export default function ProductCatalogPage({ embedded = false, onProductSaved } = {}) {
   const Container = embedded ? "section" : "main";
   const Heading = embedded ? "h2" : "h1";
   const config = useMemo(() => getProductCatalogApiConfig(), []);
@@ -178,6 +178,8 @@ export default function ProductCatalogPage({ embedded = false } = {}) {
         setProducts((current) => current.map((product) => (product.id === saved.id ? saved : product)));
         setSelectedId(saved.id);
         setNotice("تم تحديث بيانات المنتج.");
+        window.dispatchEvent(new Event("nashir-live-product-catalog-updated"));
+        onProductSaved?.(saved);
         resetDraft();
         return;
       }
@@ -194,6 +196,8 @@ export default function ProductCatalogPage({ embedded = false } = {}) {
       setProducts((current) => mergeBackendProducts([saved], current));
       setSelectedId(saved.id);
       setNotice("تمت إضافة المنتج.");
+      window.dispatchEvent(new Event("nashir-live-product-catalog-updated"));
+      onProductSaved?.(saved);
       resetDraft();
     } catch (error) {
       if (editingId && error instanceof ProductCatalogApiError && error?.status === 409) {

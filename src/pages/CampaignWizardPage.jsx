@@ -11,9 +11,11 @@ import {
 } from "lucide-react";
 
 import {
-  readProductCatalog,
   upsertProduct,
 } from "../utils/productCatalogStore.js";
+import { useProductCatalogSource } from "../utils/useProductCatalogSource.js";
+import ProductCatalogSourceNotice from "../components/ui/ProductCatalogSourceNotice.jsx";
+import ProductCatalogPage from "./ProductCatalogPage.jsx";
 
 import {
   deriveMetricsFromCampaigns,
@@ -101,21 +103,23 @@ export default function CampaignWizardPage({
   onOpenContentStudio = () => {},
   onOpenReviewPreview = () => {},
   campaignOrigin = null,
+  campaignProductId = null,
   onNavigate = null,
 } = {}) {
+  const catalog = useProductCatalogSource(initialProducts);
+  const { configured, products } = catalog;
   const [step, setStep] = useState(1);
   const [starterNotice, setStarterNotice] = useState("");
   const [showStarterPanel, setShowStarterPanel] = useState(true);
 
-  const [campaignName, setCampaignName] = useState("حملة عطر X - مارس");
+  const [campaignName, setCampaignName] = useState(configured ? "" : "حملة عطر X - مارس");
   const [goal, setGoal] = useState("زيادة المبيعات");
   const [occasion, setOccasion] = useState("إطلاق منتج");
-  const [startDate, setStartDate] = useState("2025-03-10");
-  const [endDate, setEndDate] = useState("2025-03-15");
-  const [budget, setBudget] = useState("5,000 ريال");
+  const [startDate, setStartDate] = useState(configured ? "" : "2025-03-10");
+  const [endDate, setEndDate] = useState(configured ? "" : "2025-03-15");
+  const [budget, setBudget] = useState(configured ? "" : "5,000 ريال");
 
-  const [products, setProducts] = useState(() => readProductCatalog(initialProducts));
-  const [selectedProductKey, setSelectedProductKey] = useState("p-1");
+  const [selectedProductKey, setSelectedProductKey] = useState(campaignProductId || (configured ? "" : "p-1"));
   const [showQuickProduct, setShowQuickProduct] = useState(false);
   const [quickProduct, setQuickProduct] = useState({
     name: "",
@@ -128,6 +132,7 @@ export default function CampaignWizardPage({
   });
 
   const [availableAssets, setAvailableAssets] = useState(() => {
+    if (configured) return [];
     const sharedAssets = readAssetLibrary([]);
     return sharedAssets.length ? sharedAssets : assetFallbackSeed;
   });
@@ -163,26 +168,11 @@ export default function CampaignWizardPage({
   const [campaignGenerated, setCampaignGenerated] = useState(false);
   const [saveNotice, setSaveNotice] = useState("");
   const [latestStrategicPlan, setLatestStrategicPlan] = useState(() =>
-    readLatestStoreStrategicPlan(null)
+    configured ? null : readLatestStoreStrategicPlan(null)
   );
 
   useEffect(() => {
-    const refreshProducts = () => {
-      setProducts(readProductCatalog(initialProducts));
-    };
-
-    window.addEventListener("focus", refreshProducts);
-    window.addEventListener("storage", refreshProducts);
-    window.addEventListener("nashir-product-catalog-updated", refreshProducts);
-
-    return () => {
-      window.removeEventListener("focus", refreshProducts);
-      window.removeEventListener("storage", refreshProducts);
-      window.removeEventListener("nashir-product-catalog-updated", refreshProducts);
-    };
-  }, []);
-
-  useEffect(() => {
+    if (configured) return;
     const refreshAssets = () => {
       const sharedAssets = readAssetLibrary([]);
       setAvailableAssets(sharedAssets.length ? sharedAssets : assetFallbackSeed);
@@ -197,9 +187,10 @@ export default function CampaignWizardPage({
       window.removeEventListener("storage", refreshAssets);
       window.removeEventListener("nashir-asset-library-updated", refreshAssets);
     };
-  }, []);
+  }, [configured]);
 
   useEffect(() => {
+    if (configured) return;
     const refreshStrategicPlan = () => {
       setLatestStrategicPlan(readLatestStoreStrategicPlan(null));
     };
@@ -213,9 +204,10 @@ export default function CampaignWizardPage({
       window.removeEventListener("storage", refreshStrategicPlan);
       window.removeEventListener("nashir-store-strategic-plan-updated", refreshStrategicPlan);
     };
-  }, []);
+  }, [configured]);
 
   useEffect(() => {
+    if (configured) return;
     const refresh = () => {
       try { setPromptRegistry(readPromptRegistry([])); } catch { setPromptRegistry([]); }
       try { setModelRoutes(readModelRoutes([])); } catch { setModelRoutes([]); }
@@ -229,9 +221,9 @@ export default function CampaignWizardPage({
       window.removeEventListener("nashir-prompt-governance-updated", refresh);
       window.removeEventListener("nashir-model-routing-updated", refresh);
     };
-  }, []);
+  }, [configured]);
 
-  const selectedProduct = products.find((product) => product.id === selectedProductKey) || products[0];
+  const selectedProduct = products.find((product) => product.id === selectedProductKey) || (!configured ? products[0] : undefined);
 
   const selectedAssets = useMemo(
     () => availableAssets.filter((asset) => selectedAssetKeys.includes(asset.id)),
@@ -299,7 +291,7 @@ export default function CampaignWizardPage({
     const checks = [
       campaignName,
       goal,
-      selectedProductKey,
+      selectedProduct?.id,
       startDate,
       endDate,
       budget,
@@ -329,7 +321,7 @@ export default function CampaignWizardPage({
     language,
     offer,
     outputs.length,
-    selectedProductKey,
+    selectedProduct?.id,
     startDate,
     style,
   ]);
@@ -349,7 +341,7 @@ export default function CampaignWizardPage({
     ["الأصول المتاحة", selectedAssets.length ? selectedAssets.map((asset) => asset.name).join("، ") : "لم يتم اختيار أصول"],
   ];
 
-  const canGenerate = readiness >= 60;
+  const canGenerate = readiness >= 60 && Boolean(selectedProduct) && (!configured || catalog.status === "ready");
   const suggestedCampaignText = useMemo(
     () =>
       buildSuggestedCampaignText({
@@ -382,7 +374,7 @@ export default function CampaignWizardPage({
         : "الحملة جاهزة للمراجعة النهائية.";
 
   const addQuickProduct = () => {
-    if (!quickProduct.name.trim()) return;
+    if (configured || !quickProduct.name.trim()) return;
 
     const product = {
       id: `p-${Date.now()}`,
@@ -395,8 +387,7 @@ export default function CampaignWizardPage({
       videoUrl: quickProduct.videoUrl,
     };
 
-    const nextProducts = upsertProduct(product, initialProducts);
-    setProducts(nextProducts);
+    upsertProduct(product, initialProducts);
     setSelectedProductKey(product.id);
     setQuickProduct({ name: "", category: "", url: "", price: "", description: "", imageUrl: "", videoUrl: "" });
     setShowQuickProduct(false);
@@ -407,6 +398,7 @@ export default function CampaignWizardPage({
   };
 
   const addWizardAsset = () => {
+    if (configured) { setAssetNotice("حفظ الأصول غير متصل بالخادم بعد."); return; }
     if (!selectedProduct) {
       setAssetNotice("اختر المنتج أولًا حتى يتم ربط الأصل بالحملة بشكل صحيح.");
       return;
@@ -439,6 +431,7 @@ export default function CampaignWizardPage({
   };
 
   const regenerateOutputText = (output) => {
+    if (configured) return;
     const customerText = makeCustomerText({
       output,
       productName: selectedProduct?.name || "المنتج",
@@ -476,6 +469,7 @@ export default function CampaignWizardPage({
   };
 
   const regenerateAllOutputs = () => {
+    if (configured) return;
     outputs.forEach((output) => regenerateOutputText(output));
     setCampaignGenerated(true);
   };
@@ -489,6 +483,7 @@ export default function CampaignWizardPage({
   };
 
   const saveCampaignDraft = () => {
+    if (configured) { setSaveNotice("حفظ الحملات غير متصل بالخادم بعد؛ لا تُحفظ منتجات فعلية في مخزن الحملات التجريبي."); return; }
     if (!canGenerate) return;
     setCampaignGenerated(true);
 
@@ -625,6 +620,7 @@ export default function CampaignWizardPage({
         status="معتمد"
       />
 
+      <ProductCatalogSourceNotice source={catalog} note="اختيار وإضافة المنتجات من الكتالوج الفعلي. الحملة والأصول والاستراتيجية والتوليد لا تزال غير متصلة؛ لا يُحفظ كيان حملة تجريبي بمنتج فعلي." />
       <section className="screen-guidance-card">
         <div><span>هدف الشاشة</span><strong>تحويل خطة المتجر والمنتج المختار إلى حملة قابلة للمراجعة.</strong></div>
         <div><span>المدخلات</span><strong>المنتج، الهدف، القناة، الأصول، العرض، الاقتراحات الاستراتيجية والاجتماعية.</strong></div>
@@ -744,12 +740,14 @@ export default function CampaignWizardPage({
                   <span>المنتج / المنتجات المستهدفة</span>
                   <div className="product-picker-row">
                     <select
-                      value={selectedProductKey}
+                      value={selectedProduct?.id || ""}
+                      disabled={configured && catalog.status !== "ready"}
                       onChange={(event) => setSelectedProductKey(event.target.value)}
                     >
+                      {!selectedProduct && <option value="">اختر منتجًا</option>}
                       {products.map((product) => (
                         <option key={product.id} value={product.id}>
-                          {product.name} — {product.price || "السعر غير محدد"}
+                          {product.name} — {product.price === "" || product.price == null ? "السعر غير محدد" : product.price}
                         </option>
                       ))}
                     </select>
@@ -769,7 +767,12 @@ export default function CampaignWizardPage({
                   </small>
                 </div>
 
-                {showQuickProduct && (
+                {showQuickProduct && configured && (
+                  <div className="quick-product-box">
+                    <ProductCatalogPage embedded onProductSaved={(product) => { setSelectedProductKey(product.id); setShowQuickProduct(false); }} />
+                  </div>
+                )}
+                {showQuickProduct && !configured && (
                   <div className="quick-product-box">
                     <div className="quick-product-header">
                       <strong>إضافة بيانات منتج سريعًا</strong>
@@ -955,7 +958,7 @@ export default function CampaignWizardPage({
                 />
                 <div className="field">
                   <span>إضافة أصل</span>
-                  <button type="button" className="button primary" onClick={addWizardAsset}>
+                  <button type="button" className="button primary" disabled={configured} onClick={addWizardAsset}>
                     <Plus size={16} />
                     إضافة وربط بالمنتج
                   </button>
@@ -1101,10 +1104,10 @@ export default function CampaignWizardPage({
                     <Info label="تأثير الجاهزية" value={textApproved ? "النص الأساسي معتمد." : "النص الأساسي لم يعتمد بعد."} />
                   </div>
                   <div className="button-row compact">
-                    <button type="button" className="button primary" onClick={() => setTextApprovalStatus("approved")}>
+                    <button type="button" className="button primary" disabled={configured} onClick={() => setTextApprovalStatus("approved")}>
                       اعتماد النص الأساسي
                     </button>
-                    <button type="button" className="button secondary" onClick={() => setTextApprovalStatus("needs_edit")}>
+                    <button type="button" className="button secondary" disabled={configured} onClick={() => setTextApprovalStatus("needs_edit")}>
                       طلب تعديل النص
                     </button>
                   </div>
@@ -1173,11 +1176,11 @@ export default function CampaignWizardPage({
                 </div>
 
                 <div className="button-row">
-                  <button type="button" className="button primary" onClick={regenerateAllOutputs}>
+                  <button type="button" className="button primary" disabled={configured} onClick={regenerateAllOutputs}>
                     <RefreshCw size={16} />
                     توليد/إعادة توليد كل النصوص
                   </button>
-                  <button type="button" className="button secondary" disabled={!canGenerate} onClick={saveCampaignDraft}>
+                  <button type="button" className="button secondary" disabled={configured || !canGenerate} onClick={saveCampaignDraft}>
                     توليد الحملة
                   </button>
                 </div>
@@ -1383,9 +1386,9 @@ export default function CampaignWizardPage({
                             <button
                               type="button"
                               className="button primary compact"
-                              disabled={!overallLinkageReady}
+                              disabled={configured || !overallLinkageReady}
                               onClick={() => {
-                                if (!overallLinkageReady) return;
+                                if (configured || !overallLinkageReady) return;
                                 const content = buildOutputMockContent({
                                   output,
                                   productName: selectedProduct?.name || "المنتج",
