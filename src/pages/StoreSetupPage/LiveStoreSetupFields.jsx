@@ -50,7 +50,7 @@ function SalesChannels({ draft, update }) {
   return <div className="live-store-group">
     <Choices label="قنوات البيع" options={SALES_CHANNELS} values={draft.salesChannels == null ? null : codes} onChange={updateSelection}/>
     {selected.map(({channel, url}) => channel !== "physical_pos" && <TextField key={channel} label={`رابط ${SALES_CHANNELS[channel]}`} value={url} onChange={(value) => updateUrl(channel, value)}/>)}
-    <label>قناة البيع الأساسية
+    <label><span>قناة البيع الأساسية</span>
       <select aria-label="قناة البيع الأساسية" value={draft.primarySalesChannel ?? ""} disabled={codes.length <= 1} onChange={(event) => update({primarySalesChannel: event.target.value || null})}>
         <option value="">غير محددة</option>
         {codes.map((code) => <option key={code} value={code}>{SALES_CHANNELS[code]}</option>)}

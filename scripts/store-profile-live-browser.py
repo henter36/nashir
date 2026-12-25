@@ -15,6 +15,13 @@ HEADERS = {
 }
 ORIGIN = "http://127.0.0.1:5173"
 PROFILE = f"{ORIGIN}/workspaces/workspace-a/store-profile"
+STORE_NAME_LABEL = "اسم المتجر"
+TEST_STORE_NAME = "اختبار ملف حقيقي"
+SALES_GROUP = "قنوات البيع"
+PRIMARY_LABEL = "قناة البيع الأساسية"
+SALLA_URL_LABEL = "رابط سلة"
+GOOGLE_ADS_LABEL = "إعلانات Google"
+CAMPAIGN_BUTTON = "الانتقال إلى معالج الحملات"
 
 with sync_playwright() as p:
     browser = p.chromium.launch(
@@ -42,10 +49,10 @@ with sync_playwright() as p:
         return result.request.post_data_json, result.json()
     nav("إعداد المتجر")
     expect(page.get_by_text("لا يوجد ملف محفوظ بعد. أدخل بيانات المتجر لإنشائه.", exact=True)).to_be_visible()
-    expect(field("اسم المتجر")).to_have_value("")
+    expect(field(STORE_NAME_LABEL)).to_have_value("")
     expect(page.get_by_role("heading", name="كتالوج المنتجات", exact=True)).to_be_visible()
     for label, value in {
-        "اسم المتجر": "اختبار ملف حقيقي", "رابط المتجر": "https://store.example",
+        STORE_NAME_LABEL: TEST_STORE_NAME, "رابط المتجر": "https://store.example",
         "اللغة الافتراضية": "ar", "موقع السوق الجغرافي": "الرياض",
         "ملخص العلامة التجارية": "هوية اختبار", "كلمات يجب استخدامها": "جودة",
         "كلمات يجب تجنبها": "مضمون", "ملخص الجمهور المستهدف": "جمهور الاختبار",
@@ -60,16 +67,16 @@ with sync_playwright() as p:
         field(label).select_option(value)
     group("نبرة العلامة").get_by_role("checkbox", name="ودية").check()
     group("دوافع الشراء").get_by_role("checkbox", name="جودة").check()
-    group("قنوات البيع").get_by_role("checkbox", name="سلة", exact=True).check()
-    expect(field("قناة البيع الأساسية")).to_have_value("salla")
-    expect(field("قناة البيع الأساسية")).to_be_disabled()
-    group("قنوات البيع").get_by_role("checkbox", name="واتساب", exact=True).check()
-    field("قناة البيع الأساسية").select_option("whatsapp")
-    field("رابط سلة").fill("https://store.example/salla")
+    group(SALES_GROUP).get_by_role("checkbox", name="سلة", exact=True).check()
+    expect(field(PRIMARY_LABEL)).to_have_value("salla")
+    expect(field(PRIMARY_LABEL)).to_be_disabled()
+    group(SALES_GROUP).get_by_role("checkbox", name="واتساب", exact=True).check()
+    field(PRIMARY_LABEL).select_option("whatsapp")
+    field(SALLA_URL_LABEL).fill("https://store.example/salla")
     field("رابط واتساب").fill("https://store.example/chat")
     marketing = group("قنوات التسويق المفضلة")
     marketing.get_by_role("checkbox", name="إنستغرام", exact=True).check()
-    marketing.get_by_role("checkbox", name="إعلانات Google", exact=True).check()
+    marketing.get_by_role("checkbox", name=GOOGLE_ADS_LABEL, exact=True).check()
     for label in [
         "هل توجد عبارات ممنوعة؟","هل توجد ادعاءات لا يجوز استخدامها؟",
         "هل توجد منتجات مقيدة؟","هل توجد سياسة لاستخدام صور العملاء؟",
@@ -92,36 +99,36 @@ with sync_playwright() as p:
     print("PASS real create, all 21 fields, independent channel values", flush=True)
     page.reload()
     nav("إعداد المتجر")
-    expect(field("اسم المتجر")).to_have_value("اختبار ملف حقيقي")
-    expect(field("قناة البيع الأساسية")).to_have_value("whatsapp")
+    expect(field(STORE_NAME_LABEL)).to_have_value(TEST_STORE_NAME)
+    expect(field(PRIMARY_LABEL)).to_have_value("whatsapp")
     expect(field("رابط واتساب")).to_have_value("https://store.example/chat")
-    expect(marketing.get_by_role("checkbox",name="إعلانات Google",exact=True)).to_be_checked()
+    expect(marketing.get_by_role("checkbox",name=GOOGLE_ADS_LABEL,exact=True)).to_be_checked()
     expect(page.get_by_text("السياسات التي تحتاج مراجعة",exact=True)).to_be_visible()
-    expect(page.get_by_role("button",name="الانتقال إلى معالج الحملات")).to_be_enabled()
+    expect(page.get_by_role("button",name=CAMPAIGN_BUTTON)).to_be_enabled()
     marketing.get_by_role("checkbox",name="إنستغرام",exact=True).uncheck()
-    expect(page.get_by_role("button",name="الانتقال إلى معالج الحملات")).to_be_disabled()
+    expect(page.get_by_role("button",name=CAMPAIGN_BUTTON)).to_be_disabled()
     body,result = save()
-    assert body == {"storeName":"اختبار ملف حقيقي","preferredChannels":["google_ads"]},body
+    assert body == {"storeName":TEST_STORE_NAME,"preferredChannels":["google_ads"]},body
     assert result["data"]["id"] == saved["id"]
     assert result["data"]["salesChannels"] == saved["salesChannels"]
     assert result["data"]["targetAudience"] == saved["targetAudience"]
     print("PASS reload, readiness and dirty-only updates; sales and audience preserved", flush=True)
-    group("قنوات البيع").get_by_role("checkbox",name="واتساب",exact=True).uncheck()
-    expect(field("قناة البيع الأساسية")).to_have_value("salla")
+    group(SALES_GROUP).get_by_role("checkbox",name="واتساب",exact=True).uncheck()
+    expect(field(PRIMARY_LABEL)).to_have_value("salla")
     body,result = save()
     assert result["data"]["primarySalesChannel"] == "salla"
     assert result["data"]["preferredChannels"] == ["google_ads"]
-    marketing.get_by_role("checkbox",name="إعلانات Google",exact=True).uncheck()
+    marketing.get_by_role("checkbox",name=GOOGLE_ADS_LABEL,exact=True).uncheck()
     body,result = save()
     assert body["preferredChannels"] == [] and result["data"]["preferredChannels"] == []
     marketing.get_by_role("button",name="إعادة إلى غير محدد").click()
     body,result = save()
     assert body["preferredChannels"] is None and result["data"]["preferredChannels"] is None
-    field("رابط سلة").fill("https://store.example/?access_token=synthetic-test")
+    field(SALLA_URL_LABEL).fill("https://store.example/?access_token=synthetic-test")
     _,result = save(422)
     expect(page.get_by_text("تعذر قبول بيانات ملف المتجر.",exact=True)).to_be_visible()
-    expect(field("رابط سلة")).to_have_value("https://store.example/?access_token=synthetic-test")
-    field("رابط سلة").fill("https://store.example/fixed")
+    expect(field(SALLA_URL_LABEL)).to_have_value("https://store.example/?access_token=synthetic-test")
+    field(SALLA_URL_LABEL).fill("https://store.example/fixed")
     _,result = save()
     assert result["data"]["salesChannels"] == [{"channel":"salla","url":"https://store.example/fixed"}]
     print("PASS primary update, empty versus unspecified, 422, retained draft and retry", flush=True)
@@ -129,7 +136,7 @@ with sync_playwright() as p:
     assert other.status in (403,404),other.status
     no_permission = page.request.get(PROFILE, headers={**HEADERS,"x-nashir-granted-permissions":""})
     assert no_permission.status == 403, no_permission.status
-    page.get_by_role("button",name="الانتقال إلى معالج الحملات").click()
+    page.get_by_role("button",name=CAMPAIGN_BUTTON).click()
     expect(page.locator("body")).to_contain_text("معالج الحملات")
     assert not errors,errors
     print("PASS workspace/RBAC denial, manual campaign navigation, no browser exceptions", flush=True)

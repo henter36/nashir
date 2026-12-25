@@ -8,10 +8,13 @@ import { StoreIdentityFields, StoreAudienceFields, StorePolicyFields } from "./L
 
 function ProfileReadiness({ profile, changed, state }) {
   const gaps = storeProfileStrategyGaps(profile);
+  const unverified = ["loading", "failed"].includes(state);
   return <section className="live-store-card">
     <h2>جاهزية الملف للاستراتيجية</h2>
     {changed && <p>هناك تعديلات غير محفوظة؛ التحقق أدناه من آخر ملف محفوظ.</p>}
-    {["loading", "failed"].includes(state) ? <p>لم يتم التحقق من الملف المحفوظ.</p> : gaps.length ? <><p>بيانات تحتاج استكمالًا:</p><ul>{gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul></> : <p>اكتملت حقول الملف التجاري المطلوبة مبدئيًا.</p>}
+    {unverified && <p>لم يتم التحقق من الملف المحفوظ.</p>}
+    {!unverified && gaps.length > 0 && <><p>بيانات تحتاج استكمالًا:</p><ul>{gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul></>}
+    {!unverified && gaps.length === 0 && <p>اكتملت حقول الملف التجاري المطلوبة مبدئيًا.</p>}
     <p className="live-store-scope">لا يشمل ذلك جاهزية المنتجات والأصول، أو مدخلات الخطة المتغيرة. توليد الاستراتيجية والربط الفعلي للقنوات غير متاحين بعد. يمكن إنشاء حملة يدويًا.</p>
   </section>;
 }

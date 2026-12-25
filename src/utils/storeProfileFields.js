@@ -37,7 +37,7 @@ const knownCode = (options, value) => typeof value === "string" && Object.hasOwn
 const unique = (values) => new Set(values).size === values.length;
 
 function validArray(value, predicate) {
-  return value == null || (Array.isArray(value) && value.every(predicate) && unique(value));
+  return value == null || (Array.isArray(value) && value.every((item) => predicate(item)) && unique(value));
 }
 function validSalesChannels(value) {
   if (value == null) return true;
