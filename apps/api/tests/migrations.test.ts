@@ -125,6 +125,9 @@ describeDb("product persistence infrastructure migrations", () => {
       "Applied: 20260612000000_product_persistence_infrastructure.sql"
     );
     expect(output).toContain("Applied: 20260612000001_store_profile.sql");
+    expect(output).toContain(
+      "Applied: 20260612000002_store_profile_setup_fields.sql"
+    );
     await expect(listPublicTables()).resolves.toEqual([
       "audit_events",
       "idempotency_records",
@@ -140,9 +143,13 @@ describeDb("product persistence infrastructure migrations", () => {
     try {
       // Recreate the previously merged migration state on this isolated test DB.
       await pool.query("DROP TABLE store_profiles");
-      await pool.query("DELETE FROM schema_migrations WHERE filename = $1", [
-        "20260612000001_store_profile.sql"
-      ]);
+      await pool.query(
+        "DELETE FROM schema_migrations WHERE filename IN ($1, $2)",
+        [
+          "20260612000001_store_profile.sql",
+          "20260612000002_store_profile_setup_fields.sql"
+        ]
+      );
       await pool.query(
         "INSERT INTO products (product_id, workspace_id, name) VALUES ('prior-product', 'workspace-a', 'Existing product')"
       );
@@ -155,6 +162,45 @@ describeDb("product persistence infrastructure migrations", () => {
       expect((await pool.query("SELECT * FROM store_profiles")).rowCount).toBe(
         0
       );
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("upgrades an existing five-field StoreProfile without backfilling defaults", async () => {
+    runMigrationCommand("up");
+    const pool = new Pool({ connectionString: getTestDatabaseUrl() });
+    try {
+      await pool.query(`ALTER TABLE store_profiles
+        DROP COLUMN store_type, DROP COLUMN activity, DROP COLUMN business_category,
+        DROP COLUMN market_scope, DROP COLUMN market_location, DROP COLUMN sales_channels,
+        DROP COLUMN primary_sales_channel, DROP COLUMN preferred_channels, DROP COLUMN target_audience,
+        DROP COLUMN audience_location, DROP COLUMN brand_tone, DROP COLUMN use_words,
+        DROP COLUMN avoid_words, DROP COLUMN policy_answers, DROP COLUMN delivery_speed,
+        DROP COLUMN returns_policy`);
+      await pool.query("DELETE FROM schema_migrations WHERE filename = $1", [
+        "20260612000002_store_profile_setup_fields.sql"
+      ]);
+      await pool.query(`INSERT INTO store_profiles
+        (id,workspace_id,store_name,store_url,brand_summary,target_market_summary,default_language)
+        VALUES ('prior','workspace-a','prior store','https://example.invalid','brand','audience','ar')`);
+      const before = (await pool.query("SELECT * FROM store_profiles")).rows[0];
+      expect(runMigrationCommand("up")).toContain(
+        "Applied: 20260612000002_store_profile_setup_fields.sql"
+      );
+      const after = (await pool.query("SELECT * FROM store_profiles")).rows[0];
+      expect(after).toMatchObject(before);
+      const added = Object.keys(after).filter(
+        (key) => !Object.hasOwn(before, key)
+      );
+      expect(added).toHaveLength(16);
+      for (const key of added) expect(after[key]).toBeNull();
+      expect(runMigrationCommand("up")).toContain("No pending migrations.");
+      await expect(
+        pool.query(
+          "UPDATE store_profiles SET primary_sales_channel='salla' WHERE id='prior'"
+        )
+      ).rejects.toThrow(/check constraint/);
     } finally {
       await pool.end();
     }

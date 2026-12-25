@@ -128,6 +128,338 @@ describeDb("StoreProfile runtime and persistence", () => {
     ]);
   });
 
+  it("preserves a legacy profile with expanded fields unknown, not mock defaults", async () => {
+    const created = await request({ method: "PUT", url: A, payload: draft });
+    expect(created.status).toBe(200);
+    expect(created.body.data).toMatchObject({
+      storeType: null,
+      activity: null,
+      businessCategory: null,
+      marketScope: null,
+      marketLocation: null,
+      salesChannels: null,
+      primarySalesChannel: null,
+      preferredChannels: null,
+      targetAudience: null,
+      audienceLocation: null,
+      brandTone: null,
+      useWords: null,
+      avoidWords: null,
+      policyAnswers: null,
+      deliverySpeed: null,
+      returnsPolicy: null
+    });
+  });
+
+  it("persists all expanded fields and replays the same canonical response", async () => {
+    const expanded = {
+      ...draft,
+      storeType: "خدمات",
+      activity: "خدمة",
+      businessCategory: "تعليم",
+      marketScope: "السعودية",
+      marketLocation: "الرياض",
+      salesChannels: [
+        {
+          channel: "salla",
+          url: "https://example.invalid/shop?utm_source=catalog"
+        },
+        { channel: "whatsapp" }
+      ],
+      primarySalesChannel: "salla",
+      preferredChannels: ["instagram", "google_ads"],
+      targetAudience: {
+        ageBand: "25–34",
+        gender: "نساء",
+        purchaseMotives: ["جودة"]
+      },
+      audienceLocation: "الرياض",
+      brandTone: ["ودية", "موثوقة"],
+      useWords: "جودة",
+      avoidWords: "مضمون",
+      policyAnswers: {
+        prohibitedClaimsExist: "yes",
+        recognizableFacesAllowed: "needs_review"
+      },
+      deliverySpeed: "3 أيام",
+      returnsPolicy: "حسب الشروط"
+    };
+    const created = await request({ method: "PUT", url: A, payload: expanded });
+    expect(created.status).toBe(200);
+    expect(created.body.data).toMatchObject(expanded);
+    expect(await request({ method: "GET", url: A })).toEqual(created);
+    expect(await request({ method: "PUT", url: A, payload: expanded })).toEqual(
+      created
+    );
+    expect(
+      (
+        await pool.query(
+          "SELECT sales_channels,preferred_channels,primary_sales_channel,policy_answers FROM store_profiles"
+        )
+      ).rows
+    ).toEqual([
+      {
+        sales_channels: expanded.salesChannels,
+        preferred_channels: expanded.preferredChannels,
+        primary_sales_channel: expanded.primarySalesChannel,
+        policy_answers: expanded.policyAnswers
+      }
+    ]);
+    expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(1);
+  });
+
+  it("keeps marketing preferences independent, preserves omissions and replaces structured fields", async () => {
+    const created = await request({
+      method: "PUT",
+      url: A,
+      payload: {
+        ...draft,
+        salesChannels: [{ channel: "salla" }],
+        preferredChannels: ["instagram"],
+        targetAudience: { ageBand: "25–34", gender: "نساء" }
+      }
+    });
+    expect(created.body.data).toMatchObject({
+      primarySalesChannel: "salla",
+      salesChannels: [{ channel: "salla" }]
+    });
+    const updated = await request({
+      method: "PUT",
+      url: A,
+      headers: { "idempotency-key": "new-setup-key-1" },
+      payload: {
+        storeName: "updated",
+        preferredChannels: [],
+        targetAudience: { gender: "الجميع" }
+      }
+    });
+    expect(updated.body.data).toMatchObject({
+      id: created.body.data.id,
+      brandSummary: draft.brandSummary,
+      primarySalesChannel: "salla",
+      salesChannels: [{ channel: "salla" }],
+      preferredChannels: [],
+      targetAudience: { gender: "الجميع" }
+    });
+    expect(updated.body.data.targetAudience).not.toHaveProperty("ageBand");
+    const cleared = await request({
+      method: "PUT",
+      url: A,
+      headers: { "idempotency-key": "new-setup-key-2" },
+      payload: {
+        storeName: "updated",
+        salesChannels: null,
+        targetAudience: null,
+        brandTone: []
+      }
+    });
+    expect(cleared.body.data).toMatchObject({
+      salesChannels: null,
+      primarySalesChannel: null,
+      preferredChannels: [],
+      targetAudience: null,
+      brandTone: []
+    });
+  });
+
+  it("requires a valid explicit primary for multiple destinations and derives only one", async () => {
+    const channels = [
+      { channel: "salla" },
+      { channel: "whatsapp" },
+      { channel: "website" }
+    ];
+    const first = await request({
+      method: "PUT",
+      url: A,
+      payload: { ...draft, salesChannels: channels }
+    });
+    expect(first.body.data.primarySalesChannel).toBeNull();
+    const chosen = await request({
+      method: "PUT",
+      url: A,
+      headers: { "idempotency-key": "choose-main-channel" },
+      payload: { storeName: draft.storeName, primarySalesChannel: "whatsapp" }
+    });
+    expect(chosen.body.data.primarySalesChannel).toBe("whatsapp");
+    const removed = await request({
+      method: "PUT",
+      url: A,
+      headers: { "idempotency-key": "remove-main-channel" },
+      payload: {
+        storeName: draft.storeName,
+        salesChannels: [channels[0], channels[2]]
+      }
+    });
+    expect(removed.body.data.primarySalesChannel).toBeNull();
+    const one = await request({
+      method: "PUT",
+      url: A,
+      headers: { "idempotency-key": "single-main-channel" },
+      payload: {
+        storeName: draft.storeName,
+        salesChannels: [channels[2]],
+        primarySalesChannel: null
+      }
+    });
+    expect(one.body.data.primarySalesChannel).toBe("website");
+    const empty = await request({
+      method: "PUT",
+      url: A,
+      headers: { "idempotency-key": "empty-main-channel" },
+      payload: { storeName: draft.storeName, salesChannels: [] }
+    });
+    expect(empty.body.data).toMatchObject({
+      salesChannels: [],
+      primarySalesChannel: null
+    });
+  });
+
+  it("rolls back an invalid effective primary and allows corrected retry with the same key", async () => {
+    const input = {
+      ...draft,
+      salesChannels: [{ channel: "salla" }],
+      primarySalesChannel: "website"
+    };
+    expect(
+      await request({ method: "PUT", url: A, payload: input })
+    ).toMatchObject({ status: 422, body: { errorCode: "validation.failed" } });
+    expect((await pool.query("SELECT * FROM store_profiles")).rowCount).toBe(0);
+    expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(0);
+    expect(
+      (await pool.query("SELECT * FROM idempotency_records")).rowCount
+    ).toBe(0);
+    const corrected = await request({
+      method: "PUT",
+      url: A,
+      payload: { ...input, primarySalesChannel: "salla" }
+    });
+    expect(corrected.body.data.primarySalesChannel).toBe("salla");
+  });
+
+  it("serializes concurrent channel removal and selection against effective state", async () => {
+    await request({
+      method: "PUT",
+      url: A,
+      payload: {
+        ...draft,
+        salesChannels: [
+          { channel: "salla" },
+          { channel: "website" },
+          { channel: "whatsapp" }
+        ],
+        primarySalesChannel: "salla"
+      }
+    });
+    const [removed, selected] = await Promise.all([
+      request({
+        method: "PUT",
+        url: A,
+        headers: { "idempotency-key": "concurrent-remove" },
+        payload: {
+          storeName: draft.storeName,
+          salesChannels: [{ channel: "salla" }, { channel: "website" }]
+        }
+      }),
+      request({
+        method: "PUT",
+        url: A,
+        headers: { "idempotency-key": "concurrent-select" },
+        payload: { storeName: draft.storeName, primarySalesChannel: "whatsapp" }
+      })
+    ]);
+    expect(removed.status).toBe(200);
+    expect([200, 422]).toContain(selected.status);
+    const current = await request({ method: "GET", url: A });
+    expect(current.body.data.salesChannels).toEqual([
+      { channel: "salla" },
+      { channel: "website" }
+    ]);
+    expect([null, "salla"]).toContain(current.body.data.primarySalesChannel);
+  });
+
+  it("preserves disjoint concurrent first writes in the same profile", async () => {
+    const [a, b] = await Promise.all([
+      request({
+        method: "PUT",
+        url: A,
+        headers: { "idempotency-key": "first-write-a" },
+        payload: { storeName: draft.storeName, brandTone: ["ودية"] }
+      }),
+      request({
+        method: "PUT",
+        url: A,
+        headers: { "idempotency-key": "first-write-b" },
+        payload: { storeName: draft.storeName, preferredChannels: ["email"] }
+      })
+    ]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(a.body.data.id).toBe(b.body.data.id);
+    expect((await request({ method: "GET", url: A })).body.data).toMatchObject({
+      brandTone: ["ودية"],
+      preferredChannels: ["email"],
+      salesChannels: null,
+      primarySalesChannel: null
+    });
+    expect((await pool.query("SELECT * FROM store_profiles")).rowCount).toBe(1);
+  });
+
+  it.each([
+    {
+      salesChannels: [
+        { channel: "salla" },
+        { channel: "salla", url: "https://example.invalid" }
+      ]
+    },
+    {
+      salesChannels: [
+        { channel: "salla", url: "https://user:password@example.invalid" }
+      ]
+    },
+    { salesChannels: [{ channel: "salla", url: "javascript:alert(1)" }] },
+    {
+      salesChannels: [
+        { channel: "salla", url: "https://example.invalid?access_token=secret" }
+      ]
+    },
+    {
+      salesChannels: [
+        { channel: "salla", url: "https://example.invalid/#api_key=secret" }
+      ]
+    },
+    { salesChannels: [{ channel: "salla", accessToken: "secret" }] },
+    { salesChannels: ["instagram"] },
+    { preferredChannels: ["email", "email"] },
+    { targetAudience: { unsupported: "x" } },
+    { policyAnswers: { recognizableFacesAllowed: "approved" } },
+    { policyAnswers: { "هل يوجد": "yes" } },
+    { businessGoal: "sales" },
+    { monthlyMarketingBudget: 100 },
+    { storeType: "  " },
+    { brandTone: ["ودية", "ودية"] }
+  ])(
+    "rejects invalid expanded structures without writing: %j",
+    async (input) => {
+      expect(
+        await request({
+          method: "PUT",
+          url: A,
+          payload: { ...draft, ...input }
+        })
+      ).toMatchObject({
+        status: 422,
+        body: { errorCode: "validation.failed" }
+      });
+      expect((await pool.query("SELECT * FROM store_profiles")).rowCount).toBe(
+        0
+      );
+      expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(0);
+      expect(
+        (await pool.query("SELECT * FROM idempotency_records")).rowCount
+      ).toBe(0);
+    }
+  );
+
   it("replays the completed response without another audit and rejects changed payload", async () => {
     const created = await request({ method: "PUT", url: A, payload: draft });
     expect(await request({ method: "PUT", url: A, payload: draft })).toEqual(
