@@ -39,19 +39,19 @@ This document does not override implementation contracts; it prepares them. Fina
 - **Primary key:** `id`
 - **Important fields:** workspace name, locale, timezone, plan/status, created/updated timestamps.
 - **Foreign keys:** none for V1.
-- **Relationship cardinality:** one workspace has many store profiles, products, assets, campaigns, model providers, model routes, prompt templates, workflow runs, cost policies, and audit events.
+- **Relationship cardinality:** one workspace has at most one StoreProfile and many products, assets, campaigns, model providers, model routes, prompt templates, workflow runs, cost policies, and audit events.
 - **Snapshot fields:** none.
-- **Notes / caveats:** one-store vs multi-store per workspace remains an open decision.
+- **Notes / caveats:** V1 has at most one StoreProfile per workspace (approved single-store boundary); multi-store is deferred.
 
 ### store_profiles
 
 - **Purpose:** Canonical store-level facts and setup data.
 - **Primary key:** `id`
-- **Important fields:** workspace reference, store name, URL, category, activity, language, tone, audience defaults, policy answers, preferred channels, setup status.
-- **Foreign keys:** workspace.
+- **Important fields:** preserve the implemented five-field profile (store_name, store_url, brand_summary, target_market_summary, default_language), status and timestamps. Target expansion: store_type, activity, business_category, market_scope, market_location, sales_channels (declared stable code + optional public URL), primary_sales_channel, preferred_channels (independent marketing preferences), target_audience, audience_location, brand_tone, use_words, avoid_words, policy_answers (stable question IDs), delivery_speed, returns_policy.
+- **Foreign keys:** logical workspace reference; the accepted runtime uses text workspace identity without a production workspace FK.
 - **Relationship cardinality:** belongs to one workspace; feeds many strategic plans and reports over time.
 - **Snapshot fields:** policy/audience/channel configuration may be snapshotted into campaigns.
-- **Notes / caveats:** should not own campaign execution or content outputs.
+- **Notes / caveats:** should not own campaign execution or content outputs. Workspace ID is unique in the implemented profile table; the current text workspace identity remains unchanged. The expanded fields are nullable/optional target data for a later migration; no defaults from mock data. Structured fields use a bounded schema and full-field replacement; the existing omitted-preserve / explicit-null-clear rules remain. Declared channels do not establish ChannelConnection or imply publishing readiness. Exactly one sales channel selects itself; multiple require a merchant-selected primary (or incomplete setup). The primary must be a member of the effective sales list; preferred channels must never populate it. Keep store_url as the separate merchant website. Dated business goals, budget/order-value/conversion ranges and optional margin belong to strategy input evidence, not stable facts.
 
 ### products
 
@@ -336,7 +336,7 @@ ConnectorConfig
 
 Required relationship statements:
 
-- Workspace has one or many StoreProfile depending on open question.
+- Workspace has zero or one StoreProfile in V1; multi-store is deferred.
 - Workspace has many Products.
 - Workspace has many Assets.
 - Workspace has many Campaigns.
@@ -395,7 +395,7 @@ Required relationship statements:
 
 | Entity A | Relationship | Entity B | Cardinality | V1/Post-V1 | Notes |
 |---|---|---|---|---|---|
-| Workspace | has | StoreProfile | 1 to 1 or many | V1 | Multi-store unresolved |
+| Workspace | has | StoreProfile | 1 to 0..1 | V1 | Single-store approved; multi-store deferred |
 | Workspace | has | Product | 1 to many | V1 | Product belongs to store context |
 | Workspace | has | Asset | 1 to many | V1 | Asset may link to product |
 | Workspace | has | Campaign | 1 to many | V1 | Campaign references product |
@@ -438,20 +438,39 @@ Table: workspaces
 
 Table: store_profiles
 
+Implemented baseline (preserve existing names and meanings):
+
 - id
-- workspace_id
+- workspace_id (unique)
 - store_name
 - store_url
-- category
-- activity
-- language
-- tone
-- audience_defaults
-- policy_answers
-- preferred_channels
-- setup_status
+- brand_summary
+- target_market_summary
+- default_language
+- status
 - created_at
 - updated_at
+
+Target expansion (logical ERD; no SQL migration authorized by this contract artifact):
+
+- store_type
+- activity
+- business_category
+- market_scope
+- market_location
+- sales_channels (structured declared channel codes and optional public URLs)
+- primary_sales_channel (nullable; validated against sales_channels)
+- preferred_channels (structured independent marketing codes)
+- target_audience (structured ageBand, gender, purchaseMotives)
+- audience_location
+- brand_tone (multiple descriptors)
+- use_words
+- avoid_words
+- policy_answers (structured stable question IDs and declared answer state)
+- delivery_speed
+- returns_policy
+
+Null denotes unknown/cleared value; an explicit empty collection denotes declared none. Do not backfill synthetic values. The future implementation must validate effective merged state, keep primary selection and channel edits atomic, and preserve the existing workspace, idempotency and audit boundaries.
 
 Table: products
 
@@ -748,7 +767,7 @@ Table: audit_events
 
 ## 12. ERD Risks and Open Issues
 
-- Single-store vs multi-store workspace is unresolved if not yet decided.
+- Single-store per workspace is resolved for V1; multi-store is deferred.
 - Product import source handling is unresolved.
 - Asset storage model needs object storage design.
 - Social connector raw payload retention policy is unresolved.
