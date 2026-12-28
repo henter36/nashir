@@ -32,8 +32,13 @@ import type { ProductRepository } from "./products/product-repository.js";
 import { productPlugin } from "./products/product-route.js";
 import type { StoreProfileRepository } from "./store-profile/store-profile-repository.js";
 import { storeProfilePlugin } from "./store-profile/store-profile-route.js";
+import type { StoreStrategicPlanRepository } from "./store-strategy/store-strategy-repository.js";
+import { storeStrategyPlugin } from "./store-strategy/store-strategy-route.js";
 
 declare module "fastify" {
+  interface FastifyContextConfig {
+    strategyRequestId?: boolean;
+  }
   interface FastifyRequest {
     requestContext?: RequestContext;
     verifiedIdentityContext?: VerifiedIdentityContext;
@@ -158,14 +163,21 @@ async function workspacePermissionGuardHarnessHandler(
   };
 }
 
-function resolveCorrelationId(headers: FastifyRequest["headers"]): string {
-  const raw = headers[CORRELATION_ID_HEADER];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-
-  if (typeof value === "string" && value.trim().length > 0) {
-    return value.trim();
+function resolveCorrelationId(
+  headers: FastifyRequest["headers"],
+  strategyRequestId = false
+): string {
+  // Strategy's approved contract uses X-Request-Id. Retain the existing
+  // correlation header precedence and do not alter older route behavior.
+  const candidates = strategyRequestId
+    ? [headers[CORRELATION_ID_HEADER], headers["x-request-id"]]
+    : [headers[CORRELATION_ID_HEADER]];
+  for (const raw of candidates) {
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
   }
-
   return randomUUID();
 }
 
@@ -238,6 +250,7 @@ export interface BuildAppOptions extends FastifyServerOptions {
   workspaceMembershipResolver?: WorkspaceMembershipResolver;
   productRepository?: ProductRepository;
   storeProfileRepository?: StoreProfileRepository;
+  storeStrategyRepository?: StoreStrategicPlanRepository;
   idempotencyRepository?: IdempotencyRepository;
   auditRepository?: AuditRepository;
   // Set only by the bootstrap layer when NASHIR_ENABLE_LOCAL_E2E_AUTH is
@@ -257,6 +270,7 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     workspaceMembershipResolver,
     productRepository,
     storeProfileRepository,
+    storeStrategyRepository,
     idempotencyRepository,
     auditRepository,
     localE2eAuthGuardHook,
@@ -309,6 +323,18 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     );
   }
 
+  if (
+    storeStrategyRepository &&
+    (!localE2eAuthGuardHook ||
+      !workspaceContextGuardHook ||
+      authConfig ||
+      process.env.NODE_ENV?.trim().toLowerCase() === "production")
+  ) {
+    throw new Error(
+      "Store strategy routes require explicit local E2E auth and workspace membership."
+    );
+  }
+
   // Request-context plumbing runs at onRequest -- the earliest hook, before
   // body parsing -- so unauthorized or malformed requests are rejected
   // without the cost or risk of parsing their payload. /health is identified
@@ -326,7 +352,10 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
       return;
     }
 
-    const correlationId = resolveCorrelationId(request.headers);
+    const correlationId = resolveCorrelationId(
+      request.headers,
+      request.routeOptions.config?.strategyRequestId === true
+    );
     request.correlationId = correlationId;
 
     // When Auth0 token verification is configured, all non-health requests
@@ -437,6 +466,17 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     app.register(storeProfilePlugin, {
       storeProfileRepository,
       auditRepository,
+      workspaceContextGuardHook
+    });
+  }
+
+  if (
+    storeStrategyRepository &&
+    workspaceContextGuardHook &&
+    localE2eAuthGuardHook
+  ) {
+    app.register(storeStrategyPlugin, {
+      storeStrategyRepository,
       workspaceContextGuardHook
     });
   }
