@@ -25,6 +25,8 @@ tags:
     description: Workspace membership management. Active membership is required for all workspace-scoped operations. Invited and suspended members are denied access.
   - name: StoreProfile
     description: Store profile for the workspace. One StoreProfile per workspace in V1.
+  - name: StoreStrategicPlan
+    description: Versioned internal strategy drafts and approved recommendations; target contract only, no external generation or publishing.
   - name: DataSources
     description: Data source connection records. Connection status and metadata only; credentials are managed separately via IntegrationCredentials.
   - name: ChannelConnections
@@ -2320,6 +2322,332 @@ paths:
           $ref: "#/components/responses/ValidationFailed"
         default:
           $ref: "#/components/responses/DefaultError"
+  /workspaces/{workspaceId}/store-strategic-plans/latest:
+    get:
+      operationId: getLatestStoreStrategicPlan
+      x-permission: nashir.store_strategy.read
+      x-workspace-scope: route
+      x-store-scope: implicit
+      x-membership-check: non-disclosing
+      x-human-review-required: false
+      x-audit-required: false
+      x-evidence-required: false
+      x-sensitive-operation: true
+      x-no-automatic-execution: true
+      x-guard-chain:
+      - authGuard
+      - workspaceContextGuard
+      - nonDisclosingMembershipCheck
+      - permissionGuard
+      tags:
+      - StoreStrategicPlan
+      summary: Get latest visible store strategy.
+      description: Requires nashir.store_strategy.read. Default projection=approved presents only safe approved version recommendations;
+        review projection additionally requires either nashir.store_strategy.manage or nashir.store_strategy.approve and returns
+        task-limited evidence. Reject unauthorized review projection with 403 before lookup; return the same non-disclosing
+        404 for invisible resources, cross-workspace ids and no visible plan. Server-side projection must omit sensitive inputs
+        and raw payloads from general reads. No client-set workspace identity. Applicability is an independent server-derived
+        current/stale/unverified check of captured material evidence; it never rewrites historical version status. Only approved
+        and current recommendations are eligible for campaign suggestions; manual campaigns remain available. Default selects
+        highest approved version, not the latest draft; review selects highest non-archived version. No visible plan returns
+        404; no fake seed or fallback.
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceIdPath'
+      - $ref: '#/components/parameters/StoreStrategicPlanProjectionQuery'
+      - $ref: '#/components/parameters/RequestIdHeader'
+      x-projection-permissions-any-of:
+        review:
+        - nashir.store_strategy.manage
+        - nashir.store_strategy.approve
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '200':
+          description: Latest visible plan in the explicitly selected projection.
+          headers:
+            Cache-Control:
+              required: true
+              description: Strategy responses are private and non-cacheable.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreStrategicPlanReadResponse'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /workspaces/{workspaceId}/store-strategic-plans/{planId}:
+    get:
+      operationId: getStoreStrategicPlan
+      x-permission: nashir.store_strategy.read
+      x-workspace-scope: route
+      x-store-scope: implicit
+      x-membership-check: non-disclosing
+      x-human-review-required: false
+      x-audit-required: false
+      x-evidence-required: false
+      x-sensitive-operation: true
+      x-no-automatic-execution: true
+      x-guard-chain:
+      - authGuard
+      - workspaceContextGuard
+      - nonDisclosingMembershipCheck
+      - permissionGuard
+      tags:
+      - StoreStrategicPlan
+      summary: Get an exact store strategy version.
+      description: Requires nashir.store_strategy.read. Default projection=approved presents only safe approved version recommendations;
+        review projection additionally requires either nashir.store_strategy.manage or nashir.store_strategy.approve and returns
+        task-limited evidence. Reject unauthorized review projection with 403 before lookup; return the same non-disclosing
+        404 for invisible resources, cross-workspace ids and no visible plan. Server-side projection must omit sensitive inputs
+        and raw payloads from general reads. No client-set workspace identity. Applicability is an independent server-derived
+        current/stale/unverified check of captured material evidence; it never rewrites historical version status. Only approved
+        and current recommendations are eligible for campaign suggestions; manual campaigns remain available. planId identifies
+        one immutable version; archived and unapproved versions are not available in approved projection.
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceIdPath'
+      - $ref: '#/components/parameters/StoreStrategicPlanIdPath'
+      - $ref: '#/components/parameters/StoreStrategicPlanProjectionQuery'
+      - $ref: '#/components/parameters/RequestIdHeader'
+      x-projection-permissions-any-of:
+        review:
+        - nashir.store_strategy.manage
+        - nashir.store_strategy.approve
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '200':
+          description: Exact visible version in the requested projection.
+          headers:
+            Cache-Control:
+              required: true
+              description: Strategy responses are private and non-cacheable.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreStrategicPlanReadResponse'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /workspaces/{workspaceId}/store-strategic-plans:
+    post:
+      operationId: createStoreStrategicPlan
+      x-permission: nashir.store_strategy.manage
+      x-workspace-scope: route
+      x-store-scope: implicit
+      x-membership-check: non-disclosing
+      x-human-review-required: false
+      x-audit-required: true
+      x-evidence-required: true
+      x-sensitive-operation: true
+      x-no-automatic-execution: true
+      x-guard-chain:
+      - authGuard
+      - workspaceContextGuard
+      - nonDisclosingMembershipCheck
+      - permissionGuard
+      - rejectBodyWorkspaceId
+      tags:
+      - StoreStrategicPlan
+      summary: Create a new store strategy draft.
+      description: Requires nashir.store_strategy.manage and nashir.store_strategy.read. Resolve the workspace StoreProfile
+        and canonical evidence server-side; allocate a new immutable planId/version atomically per store, never overwrite a
+        prior version. Derive output only from actual available canonical evidence and bounded deterministic diagnosis in this
+        slice; record missing required inputs and explicit unknowns. No paid provider call, raw evidence upload or caller-supplied
+        plan or approval. Use Idempotency-Key for same actor/workspace/operation/body retries after rechecking current membership
+        and projection authorization; conflicting key reuse returns 409. A draft may be saved with gaps, but cannot be submitted
+        or approved until required evidence is sufficient. A mutation response, including an idempotent replay, reports applicability
+        at the original commit; refresh via GET before using a plan, and revalidate server-side at campaign consumption. Emits
+        audit event.
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceIdPath'
+      - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      - $ref: '#/components/parameters/RequestIdHeader'
+      x-secondary-permission: nashir.store_strategy.read
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '201':
+          description: New version persisted as draft, or original exact response on an authorized same-intent retry.
+          headers:
+            Cache-Control:
+              required: true
+              description: Strategy responses are private and non-cacheable.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreStrategicPlanDraftResponse'
+        default:
+          $ref: '#/components/responses/DefaultError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreStrategicPlanCreateRequest'
+  /workspaces/{workspaceId}/store-strategic-plans/{planId}/review:
+    post:
+      operationId: submitStoreStrategicPlanForReview
+      x-permission: nashir.store_strategy.manage
+      x-workspace-scope: route
+      x-store-scope: implicit
+      x-membership-check: non-disclosing
+      x-human-review-required: true
+      x-audit-required: true
+      x-evidence-required: true
+      x-sensitive-operation: true
+      x-no-automatic-execution: true
+      x-guard-chain:
+      - authGuard
+      - workspaceContextGuard
+      - nonDisclosingMembershipCheck
+      - permissionGuard
+      - rejectBodyWorkspaceId
+      tags:
+      - StoreStrategicPlan
+      summary: Submit an exact draft version for review.
+      description: Requires nashir.store_strategy.manage and nashir.store_strategy.read. Human submits the exact immutable draft
+        version only after required StoreProfile, ProductCatalog, AssetLibrary and policy evidence is available/sufficient;
+        explicit permitted unknown estimates remain limitations, never fabricated facts. An unavailable required canonical source
+        is not an empty verified collection. Verify that the plan and captured source references belong to the path workspace,
+        current source facts are not materially stale, and state is draft; stale/version/state/incomplete conflict returns 409.
+        State changes to ready_for_review only. Idempotency-Key prevents repeated submission/audit after rechecking current
+        membership and projection authorization. No approval, model calls or external actions. Response applicability is observed
+        at original commit; replay is historical, not current readiness. Emits audit event.
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceIdPath'
+      - $ref: '#/components/parameters/StoreStrategicPlanIdPath'
+      - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      - $ref: '#/components/parameters/RequestIdHeader'
+      x-secondary-permission: nashir.store_strategy.read
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '200':
+          description: Exact version submitted for human review.
+          headers:
+            Cache-Control:
+              required: true
+              description: Strategy responses are private and non-cacheable.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreStrategicPlanSubmittedResponse'
+        default:
+          $ref: '#/components/responses/DefaultError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreStrategicPlanVersionRequest'
+  /workspaces/{workspaceId}/store-strategic-plans/{planId}/approve:
+    post:
+      operationId: approveStoreStrategicPlan
+      x-permission: nashir.store_strategy.approve
+      x-workspace-scope: route
+      x-store-scope: implicit
+      x-membership-check: non-disclosing
+      x-human-review-required: true
+      x-audit-required: true
+      x-evidence-required: true
+      x-sensitive-operation: true
+      x-no-automatic-execution: true
+      x-guard-chain:
+      - authGuard
+      - workspaceContextGuard
+      - nonDisclosingMembershipCheck
+      - permissionGuard
+      - rejectBodyWorkspaceId
+      tags:
+      - StoreStrategicPlan
+      summary: Approve an exact reviewed strategy version.
+      description: Requires nashir.store_strategy.approve and nashir.store_strategy.read. Human initiates approval of the exact
+        ready_for_review version and its immutable output/evidence. Validate version/state, readiness and current material evidence;
+        no automatic approval. Owner/admin may explicitly approve their own internal strategy version, reviewer may not approve
+        their own. Verify the current authoritative workspace membership role for self-approval; never infer owner/admin merely
+        from a combination of permissions or a caller-provided role. If authoritative role evidence is unavailable, fail closed;
+        record actor, exact version, time and server-derived selfApproved in append-only audit. No caller actor/decision field.
+        Stale, incomplete, invalid transition or forbidden self-action returns 409; Idempotency-Key protects same-intent retries
+        after rechecking current membership and projection authorization, and prevents duplicate approval/audit. No content
+        approval, publishing, connector or spending authorization. Response applicability is observed at original commit; replay
+        is historical, never a current-use grant. Campaigns may consume only safe approved currently applicable recommendations
+        after revalidation.
+      parameters:
+      - $ref: '#/components/parameters/WorkspaceIdPath'
+      - $ref: '#/components/parameters/StoreStrategicPlanIdPath'
+      - $ref: '#/components/parameters/IdempotencyKeyHeader'
+      - $ref: '#/components/parameters/RequestIdHeader'
+      x-secondary-permission: nashir.store_strategy.read
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/PermissionDenied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '200':
+          description: Exact reviewed version approved and audit-bound.
+          headers:
+            Cache-Control:
+              required: true
+              description: Strategy responses are private and non-cacheable.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreStrategicPlanApprovalResponse'
+        default:
+          $ref: '#/components/responses/DefaultError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreStrategicPlanVersionRequest'
   /workspaces/{workspaceId}/data-sources:
     get:
       operationId: listDataSources
@@ -4112,6 +4440,26 @@ components:
       schema:
         type: string
         minLength: 1
+    StoreStrategicPlanIdPath:
+      name: planId
+      in: path
+      required: true
+      description: Opaque identifier of one immutable strategy version, not a store or display name.
+      schema:
+        type: string
+        minLength: 1
+    StoreStrategicPlanProjectionQuery:
+      name: projection
+      in: query
+      required: false
+      description: Omitted defaults to approved; review requires strategy read AND manage or approve permission. No automatic
+        fallback to a more privileged projection.
+      schema:
+        type: string
+        enum:
+        - approved
+        - review
+        default: approved
     AssetIdPath:
       name: assetId
       in: path
@@ -7126,6 +7474,853 @@ components:
       properties:
         data:
           $ref: "#/components/schemas/StoreProfile"
+    StoreStrategicPlanStatus:
+      type: string
+      enum:
+      - draft
+      - ready_for_review
+      - approved
+      - archived
+    StoreStrategyMoneyRange:
+      type: object
+      description: Merchant-declared non-negative monetary band in currency units, not minor units, exact financial fact or provider
+        quote. The server validates lower <= upper and an accepted currency code.
+      additionalProperties: false
+      required:
+      - lower
+      - upper
+      - currency
+      properties:
+        lower:
+          type: number
+          minimum: 0
+        upper:
+          type: number
+          minimum: 0
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+    StoreStrategyConversionRange:
+      type: object
+      description: Percentage points from 0 to 100; server validates lower <= upper.
+      additionalProperties: false
+      required:
+      - lower
+      - upper
+      properties:
+        lower:
+          type: number
+          minimum: 0
+          maximum: 100
+        upper:
+          type: number
+          minimum: 0
+          maximum: 100
+    StoreStrategyMarginRange:
+      type: object
+      description: Gross margin percentage points, which may be negative; server validates lower <= upper.
+      additionalProperties: false
+      required:
+      - lower
+      - upper
+      properties:
+        lower:
+          type: number
+          maximum: 100
+        upper:
+          type: number
+          maximum: 100
+    StoreStrategicPlanCreateRequest:
+      type: object
+      description: Create an immutable new draft version for the path workspace and its current StoreProfile. Only dated merchant
+        inputs accepted; identity, source snapshots, output, estimates, approval and state are server-owned. No provider call
+        or paid generation in this slice.
+      additionalProperties: false
+      required:
+      - asOf
+      - businessGoal
+      - monthlyMarketingBudget
+      - averageOrderValue
+      - currentConversionRate
+      properties:
+        asOf:
+          type: string
+          format: date
+          description: Date to which the merchant declares the inputs refer; server rejects a future date.
+        businessGoal:
+          type: string
+          minLength: 1
+          maxLength: 1000
+          description: Merchant-declared goal; never interpreted as verified results or a spending authorization.
+        monthlyMarketingBudget:
+          $ref: '#/components/schemas/StoreStrategyMoneyRange'
+        averageOrderValue:
+          oneOf:
+          - $ref: '#/components/schemas/StoreStrategyMoneyRange'
+          - type: 'null'
+          description: Explicit null means merchant-declared unknown, not zero or an inferred value.
+        currentConversionRate:
+          oneOf:
+          - $ref: '#/components/schemas/StoreStrategyConversionRange'
+          - type: 'null'
+          description: Explicit null means merchant-declared unknown, not zero or an inferred value.
+        grossMargin:
+          oneOf:
+          - $ref: '#/components/schemas/StoreStrategyMarginRange'
+          - type: 'null'
+          description: Explicit null means merchant-declared unknown, not zero or an inferred value.
+    StoreStrategicPlanVersionRequest:
+      type: object
+      description: Exact immutable version of the plan addressed by planId; server validates version, current lifecycle state
+        and source workspace atomically. Actor and decision are server-derived.
+      additionalProperties: false
+      required:
+      - version
+      properties:
+        version:
+          type: integer
+          minimum: 1
+    StoreStrategySourceCode:
+      type: string
+      enum:
+      - store_profile
+      - product_catalog
+      - asset_library
+      - channel_readiness
+      - policies
+      - social_intelligence
+      - analytics
+      - dated_strategy_inputs
+    StoreStrategySourceSummary:
+      type: object
+      description: Safe source metadata only; no raw payload, confidential input, personal data, secret or account evidence. Availability
+        and freshness are server-derived, not caller-supplied; unavailable is never an empty verified collection.
+      additionalProperties: false
+      required:
+      - source
+      - status
+      - asOf
+      - provenance
+      properties:
+        source:
+          $ref: '#/components/schemas/StoreStrategySourceCode'
+        status:
+          type: string
+          enum:
+          - available
+          - partial
+          - stale
+          - unavailable
+        asOf:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        provenance:
+          type: string
+          enum:
+          - merchant_declared
+          - canonical_service
+          - derived
+          - assumption
+          - unavailable
+      allOf:
+      - if:
+          properties:
+            status:
+              const: unavailable
+        then:
+          properties:
+            asOf:
+              type: 'null'
+            provenance:
+              const: unavailable
+        else:
+          properties:
+            asOf:
+              type: string
+              format: date-time
+            provenance:
+              type: string
+              enum:
+              - merchant_declared
+              - canonical_service
+              - derived
+              - assumption
+    StoreStrategySourceSummaries:
+      type: array
+      items:
+        $ref: '#/components/schemas/StoreStrategySourceSummary'
+      minItems: 8
+      maxItems: 8
+      allOf:
+      - contains:
+          type: object
+          required:
+          - source
+          properties:
+            source:
+              const: store_profile
+        minContains: 1
+        maxContains: 1
+      - contains:
+          type: object
+          required:
+          - source
+          properties:
+            source:
+              const: product_catalog
+        minContains: 1
+        maxContains: 1
+      - contains:
+          type: object
+          required:
+          - source
+          properties:
+            source:
+              const: asset_library
+        minContains: 1
+        maxContains: 1
+      - contains:
+          type: object
+          required:
+          - source
+          properties:
+            source:
+              const: channel_readiness
+        minContains: 1
+        maxContains: 1
+      - contains:
+          type: object
+          required:
+          - source
+          properties:
+            source:
+              const: policies
+        minContains: 1
+        maxContains: 1
+      - contains:
+          type: object
+          required:
+          - source
+          properties:
+            source:
+              const: social_intelligence
+        minContains: 1
+        maxContains: 1
+      - contains:
+          type: object
+          required:
+          - source
+          properties:
+            source:
+              const: analytics
+        minContains: 1
+        maxContains: 1
+      - contains:
+          type: object
+          required:
+          - source
+          properties:
+            source:
+              const: dated_strategy_inputs
+        minContains: 1
+        maxContains: 1
+      description: Exactly one explicit source summary per canonical source code, including unavailable optional sources. No hidden
+        omission or invented verified empty collection.
+    StoreStrategyMissingInputCode:
+      type: string
+      enum:
+      - storeName
+      - businessCategory
+      - storeType
+      - salesChannels
+      - primarySalesChannel
+      - targetAudience
+      - audienceLocation
+      - brandTone
+      - preferredChannels
+      - product_catalog
+      - asset_library
+      - policies
+      - deliverySpeed
+      - returnsPolicy
+    StoreStrategyDiagnosis:
+      type: object
+      description: No invented readiness, confidence, asset rights, connection, or financial facts.
+      additionalProperties: false
+      required:
+      - readinessStage
+      - identityStrength
+      - productClarity
+      - assetReadiness
+      - channelReadiness
+      - riskLevel
+      properties:
+        readinessStage:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Evidence-based assessment; null when not assessable.
+        identityStrength:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Evidence-based assessment; null when not assessable.
+        productClarity:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Evidence-based assessment; null when not assessable.
+        assetReadiness:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Evidence-based assessment; null when not assessable.
+        channelReadiness:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Evidence-based assessment; null when not assessable.
+        riskLevel:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Evidence-based assessment; null when not assessable.
+    StoreStrategyProductPriority:
+      type: object
+      additionalProperties: false
+      required:
+      - productId
+      - reason
+      properties:
+        productId:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Canonical workspace Product id verified in the captured source snapshot.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Safe recommendation reason; no confidential figures.
+    StoreStrategyChannelPlan:
+      type: object
+      description: Marketing recommendations, not sales destinations, connected accounts or publishing authorization. Codes cannot
+        occur in more than one group.
+      additionalProperties: false
+      required:
+      - primary
+      - secondary
+      - deferred
+      properties:
+        primary:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreProfileMarketingChannelCode'
+          maxItems: 100
+          uniqueItems: true
+        secondary:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreProfileMarketingChannelCode'
+          maxItems: 100
+          uniqueItems: true
+        deferred:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreProfileMarketingChannelCode'
+          maxItems: 100
+          uniqueItems: true
+    StoreStrategyCampaignSuggestion:
+      type: object
+      additionalProperties: false
+      required:
+      - suggestionId
+      - productId
+      - channels
+      - objective
+      - recommendation
+      properties:
+        suggestionId:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Stable opaque suggestion id scoped to the immutable plan version; not a campaign id.
+        productId:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Verified workspace Product id, or null for store-level suggestion.
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreProfileMarketingChannelCode'
+          maxItems: 100
+          uniqueItems: true
+        objective:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        recommendation:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Safe, reviewed recommendation, not the raw model response or a spending commitment.
+    StoreStrategyThirtySixtyNinetyPlan:
+      type: object
+      additionalProperties: false
+      required:
+      - days30
+      - days60
+      - days90
+      properties:
+        days30:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+          maxItems: 100
+        days60:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+          maxItems: 100
+        days90:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+          maxItems: 100
+    StoreStrategyConfidenceScore:
+      type: object
+      description: A null score indicates unassessed; never use form completion, a fabricated percentage or an uncalibrated model
+        score as measured confidence. Numeric score requires a documented basis.
+      additionalProperties: false
+      required:
+      - section
+      - score
+      - basis
+      properties:
+        section:
+          type: string
+          enum:
+          - diagnosis
+          - audienceStrategy
+          - productPriorities
+          - channelStrategy
+          - messagingStrategy
+          - assetGaps
+          - campaignSuggestions
+          - thirtySixtyNinetyPlan
+        score:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          maximum: 100
+        basis:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Evidence-based explanation; null if not assessed.
+      allOf:
+      - if:
+          properties:
+            score:
+              type: number
+        then:
+          properties:
+            basis:
+              type: string
+              minLength: 1
+              maxLength: 4000
+    StoreStrategicPlan:
+      type: object
+      description: Safe recommendation projection for this version. Server-owned, curated from structured evidence; never copy
+        a raw model response, confidential input ranges, private evidence, secrets or source payload into any text or nested field.
+        Archived state is reserved; no archive operation is newly authorized.
+      additionalProperties: false
+      required:
+      - planId
+      - workspaceId
+      - storeProfileId
+      - version
+      - status
+      - diagnosis
+      - audienceStrategy
+      - productPriorities
+      - channelStrategy
+      - messagingStrategy
+      - assetGaps
+      - campaignSuggestions
+      - thirtySixtyNinetyPlan
+      - risks
+      - limitations
+      - nextAction
+      - confidenceScores
+      - sourceInputsSummary
+      - generatedAt
+      - approvedAt
+      properties:
+        planId:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Stable opaque id of this immutable version; same entity identity as storeStrategicPlanId and ERD id.
+        workspaceId:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        storeProfileId:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        version:
+          type: integer
+          minimum: 1
+        status:
+          $ref: '#/components/schemas/StoreStrategicPlanStatus'
+        diagnosis:
+          $ref: '#/components/schemas/StoreStrategyDiagnosis'
+        audienceStrategy:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+          maxItems: 100
+        productPriorities:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreStrategyProductPriority'
+          maxItems: 100
+        channelStrategy:
+          $ref: '#/components/schemas/StoreStrategyChannelPlan'
+        messagingStrategy:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+          maxItems: 100
+        assetGaps:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+          maxItems: 100
+        campaignSuggestions:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreStrategyCampaignSuggestion'
+          maxItems: 100
+        thirtySixtyNinetyPlan:
+          $ref: '#/components/schemas/StoreStrategyThirtySixtyNinetyPlan'
+        risks:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+          maxItems: 100
+        limitations:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 4000
+          maxItems: 100
+        nextAction:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Safe recommendation; null if insufficient evidence.
+        confidenceScores:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreStrategyConfidenceScore'
+          maxItems: 100
+        sourceInputsSummary:
+          $ref: '#/components/schemas/StoreStrategySourceSummaries'
+        generatedAt:
+          type: string
+          format: date-time
+        approvedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+    StoreStrategicPlanReviewEvidence:
+      type: object
+      description: Task-limited review/management projection; never included in approved/general-read responses or campaign data.
+        Dated inputs are estimates/merchant declarations and not canonical StoreProfile facts. Safe per-source metadata is in
+        data.sourceInputsSummary; do not duplicate it in reviewEvidence. Internal evidence snapshot is version-bound, not an exported
+        raw record.
+      additionalProperties: false
+      required:
+      - datedInputs
+      - recordedAt
+      - source
+      - missingRequiredInputs
+      - createdBy
+      - approvedBy
+      - selfApproved
+      properties:
+        datedInputs:
+          $ref: '#/components/schemas/StoreStrategicPlanCreateRequest'
+        recordedAt:
+          type: string
+          format: date-time
+        source:
+          type: string
+          const: merchant_declared
+        missingRequiredInputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreStrategyMissingInputCode'
+          maxItems: 100
+          uniqueItems: true
+        createdBy:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Authenticated creator actor reference.
+        approvedBy:
+          type:
+          - string
+          - 'null'
+          minLength: 1
+          maxLength: 4000
+          description: Authenticated approver actor reference; null until approved.
+        selfApproved:
+          type:
+          - boolean
+          - 'null'
+          description: True only for explicit owner/admin approval of own version; null until approved. Server-derived, audit-bound.
+    StoreStrategyApplicability:
+      type: string
+      enum:
+      - current
+      - stale
+      - unverified
+    StoreStrategicPlanApprovedResponse:
+      type: object
+      description: Only approved recommendation projection. No reviewEvidence member and no confidential input or raw-source fields.
+        Captured required sources must be available or sufficient partial; current applicability is a separate live check.
+      additionalProperties: false
+      required:
+      - applicability
+      - projection
+      - data
+      properties:
+        applicability:
+          $ref: '#/components/schemas/StoreStrategyApplicability'
+        projection:
+          type: string
+          const: approved
+        data:
+          allOf:
+          - $ref: '#/components/schemas/StoreStrategicPlan'
+          - type: object
+            properties:
+              status:
+                type: string
+                const: approved
+              approvedAt:
+                type: string
+                format: date-time
+              sourceInputsSummary: &id001
+                type: array
+                allOf:
+                - contains:
+                    type: object
+                    required:
+                    - source
+                    - status
+                    properties:
+                      source:
+                        const: store_profile
+                      status:
+                        type: string
+                        enum:
+                        - available
+                        - partial
+                - contains:
+                    type: object
+                    required:
+                    - source
+                    - status
+                    properties:
+                      source:
+                        const: product_catalog
+                      status:
+                        type: string
+                        enum:
+                        - available
+                        - partial
+                - contains:
+                    type: object
+                    required:
+                    - source
+                    - status
+                    properties:
+                      source:
+                        const: asset_library
+                      status:
+                        type: string
+                        enum:
+                        - available
+                        - partial
+                - contains:
+                    type: object
+                    required:
+                    - source
+                    - status
+                    properties:
+                      source:
+                        const: policies
+                      status:
+                        type: string
+                        enum:
+                        - available
+                        - partial
+                - contains:
+                    type: object
+                    required:
+                    - source
+                    - status
+                    properties:
+                      source:
+                        const: dated_strategy_inputs
+                      status:
+                        type: string
+                        enum:
+                        - available
+                        - partial
+    StoreStrategicPlanReviewResponse:
+      type: object
+      description: Only active members with strategy read AND either manage or approve permission. Must never be cached or returned
+        to general readers.
+      additionalProperties: false
+      required:
+      - applicability
+      - projection
+      - data
+      - reviewEvidence
+      properties:
+        applicability:
+          $ref: '#/components/schemas/StoreStrategyApplicability'
+        projection:
+          type: string
+          const: review
+        data:
+          $ref: '#/components/schemas/StoreStrategicPlan'
+        reviewEvidence:
+          $ref: '#/components/schemas/StoreStrategicPlanReviewEvidence'
+    StoreStrategicPlanDraftResponse:
+      allOf:
+      - $ref: '#/components/schemas/StoreStrategicPlanReviewResponse'
+      - type: object
+        properties:
+          data:
+            type: object
+            properties:
+              status:
+                type: string
+                const: draft
+              approvedAt:
+                type: 'null'
+          reviewEvidence:
+            type: object
+            properties:
+              approvedBy:
+                type: 'null'
+              selfApproved:
+                type: 'null'
+    StoreStrategicPlanSubmittedResponse:
+      allOf:
+      - $ref: '#/components/schemas/StoreStrategicPlanReviewResponse'
+      - type: object
+        properties:
+          data:
+            type: object
+            properties:
+              status:
+                type: string
+                const: ready_for_review
+              approvedAt:
+                type: 'null'
+              sourceInputsSummary: *id001
+          reviewEvidence:
+            type: object
+            properties:
+              approvedBy:
+                type: 'null'
+              selfApproved:
+                type: 'null'
+              missingRequiredInputs:
+                type: array
+                maxItems: 0
+    StoreStrategicPlanApprovalResponse:
+      allOf:
+      - $ref: '#/components/schemas/StoreStrategicPlanReviewResponse'
+      - type: object
+        properties:
+          data:
+            type: object
+            properties:
+              status:
+                type: string
+                const: approved
+              approvedAt:
+                type: string
+                format: date-time
+              sourceInputsSummary: *id001
+          reviewEvidence:
+            type: object
+            properties:
+              approvedBy:
+                type: string
+                minLength: 1
+                maxLength: 4000
+              selfApproved:
+                type: boolean
+              missingRequiredInputs:
+                type: array
+                maxItems: 0
+    StoreStrategicPlanReadResponse:
+      oneOf:
+      - $ref: '#/components/schemas/StoreStrategicPlanApprovedResponse'
+      - $ref: '#/components/schemas/StoreStrategicPlanReviewResponse'
+      discriminator:
+        propertyName: projection
+        mapping:
+          approved: '#/components/schemas/StoreStrategicPlanApprovedResponse'
+          review: '#/components/schemas/StoreStrategicPlanReviewResponse'
     DataSourceStatus:
       type: string
       enum:

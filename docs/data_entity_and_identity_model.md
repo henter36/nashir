@@ -118,9 +118,10 @@ The goal is to prevent prototype UI state, display names, or temporary local dat
 ### StoreStrategicPlan
 
 - **Purpose:** Store-level marketing strategy derived from setup data, products, assets, social intelligence, policy inputs, and later analytics.
-- **Canonical ID:** `storeStrategicPlanId`
+- **Canonical ID:** `storeStrategicPlanId` (API `planId`, ERD `id`; same immutable version identity).
 - **Owned by:** Strategy generation/service layer, reviewed from StoreSetup.
-- **Key fields:** storeId, generatedAt, readinessStage, identityStrength, productClarity, assetReadiness, channelReadiness, riskLevel, audienceStrategy, channelStrategy, messagingStrategy, thirtySixtyNinetyPlan, limitations.
+- **Key fields:** workspaceId, storeProfileId (existing storeId reference), version, status, generatedAt, diagnosis (readinessStage, identityStrength, productClarity, assetReadiness, channelReadiness, riskLevel), audienceStrategy, productPriorities, channelStrategy, messagingStrategy, assetGaps, campaignSuggestions, thirtySixtyNinetyPlan, risks, limitations, nextAction, confidenceScores, sourceInputsSummary, approvedAt; restricted immutable evidence with dated merchant inputs and actor/approval/self-approval metadata.
+- **Versioning/access:** create a new draft version after revision, never mutate output/evidence or inherit approval. Separate strategy read/manage/approve groups per RBAC #264; read-only surface excludes private evidence. Only approved currently applicable safe recommendations feed campaign suggestions; manual campaigns remain available. Approval is human, exact-version and audited; owner/admin self-confirmation is permitted only for internal strategy. Current/stale/unverified applicability is derived separately. No AI/provider runtime authorized here.
 - **References:** storeId, sourceRunId where applicable, productIds, assetIds, reportIds.
 - **Consumers:** Dashboard, CampaignWizard, ProductCatalog, AssetLibrary.
 - **V1 status:** conceptual contract.
