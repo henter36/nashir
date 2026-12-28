@@ -7,6 +7,8 @@ import Fastify, {
   type FastifyServerOptions
 } from "fastify";
 
+import type { AssetMetadataRepository } from "./assets/asset-metadata-repository.js";
+import { assetMetadataPlugin } from "./assets/asset-metadata-route.js";
 import type { AuditRepository } from "./audit/audit-repository.js";
 import type { AuthConfig } from "./auth-config.js";
 import { createAuthGuardHook, type JwksGetKey } from "./auth-guard.js";
@@ -38,6 +40,7 @@ import { storeStrategyPlugin } from "./store-strategy/store-strategy-route.js";
 declare module "fastify" {
   interface FastifyContextConfig {
     strategyRequestId?: boolean;
+    assetRequestId?: boolean;
   }
   interface FastifyRequest {
     requestContext?: RequestContext;
@@ -165,11 +168,11 @@ async function workspacePermissionGuardHarnessHandler(
 
 function resolveCorrelationId(
   headers: FastifyRequest["headers"],
-  strategyRequestId = false
+  acceptsRequestId = false
 ): string {
-  // Strategy's approved contract uses X-Request-Id. Retain the existing
+  // Strategy and Asset contracts use X-Request-Id. Retain the existing
   // correlation header precedence and do not alter older route behavior.
-  const candidates = strategyRequestId
+  const candidates = acceptsRequestId
     ? [headers[CORRELATION_ID_HEADER], headers["x-request-id"]]
     : [headers[CORRELATION_ID_HEADER]];
   for (const raw of candidates) {
@@ -251,6 +254,7 @@ export interface BuildAppOptions extends FastifyServerOptions {
   productRepository?: ProductRepository;
   storeProfileRepository?: StoreProfileRepository;
   storeStrategyRepository?: StoreStrategicPlanRepository;
+  assetMetadataRepository?: AssetMetadataRepository;
   idempotencyRepository?: IdempotencyRepository;
   auditRepository?: AuditRepository;
   // Set only by the bootstrap layer when NASHIR_ENABLE_LOCAL_E2E_AUTH is
@@ -271,6 +275,7 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     productRepository,
     storeProfileRepository,
     storeStrategyRepository,
+    assetMetadataRepository,
     idempotencyRepository,
     auditRepository,
     localE2eAuthGuardHook,
@@ -335,6 +340,18 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     );
   }
 
+  if (
+    assetMetadataRepository &&
+    (!localE2eAuthGuardHook ||
+      !workspaceContextGuardHook ||
+      authConfig ||
+      process.env.NODE_ENV?.trim().toLowerCase() === "production")
+  ) {
+    throw new Error(
+      "Asset metadata routes require explicit local E2E auth and workspace membership."
+    );
+  }
+
   // Request-context plumbing runs at onRequest -- the earliest hook, before
   // body parsing -- so unauthorized or malformed requests are rejected
   // without the cost or risk of parsing their payload. /health is identified
@@ -354,7 +371,8 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
 
     const correlationId = resolveCorrelationId(
       request.headers,
-      request.routeOptions.config?.strategyRequestId === true
+      request.routeOptions.config?.strategyRequestId === true ||
+        request.routeOptions.config?.assetRequestId === true
     );
     request.correlationId = correlationId;
 
@@ -477,6 +495,17 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
   ) {
     app.register(storeStrategyPlugin, {
       storeStrategyRepository,
+      workspaceContextGuardHook
+    });
+  }
+
+  if (
+    assetMetadataRepository &&
+    workspaceContextGuardHook &&
+    localE2eAuthGuardHook
+  ) {
+    app.register(assetMetadataPlugin, {
+      assetMetadataRepository,
       workspaceContextGuardHook
     });
   }
