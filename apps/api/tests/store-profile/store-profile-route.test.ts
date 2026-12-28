@@ -52,7 +52,7 @@ describeDb("StoreProfile runtime and persistence", () => {
   });
   afterEach(async () => {
     await pool.query(
-      "TRUNCATE store_profiles, audit_events, idempotency_records"
+      "TRUNCATE store_strategic_plans, store_profiles, audit_events, idempotency_records"
     );
   });
   afterAll(async () => {

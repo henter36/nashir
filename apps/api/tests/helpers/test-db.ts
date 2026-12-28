@@ -73,6 +73,7 @@ export function runMigrationsForTestDatabase(testDatabaseUrl: string): void {
 export async function resetDatabase(pool: pg.Pool): Promise<void> {
   await pool.query(`
     DROP TABLE IF EXISTS
+      store_strategic_plans,
       store_profiles,
       audit_events,
       idempotency_records,
@@ -80,6 +81,9 @@ export async function resetDatabase(pool: pg.Pool): Promise<void> {
       schema_migrations
     CASCADE;
   `);
+  await pool.query(
+    "DROP FUNCTION IF EXISTS enforce_store_strategic_plan_version()"
+  );
 }
 
 export async function truncateProductData(pool: pg.Pool): Promise<void> {
