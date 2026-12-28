@@ -1,4 +1,9 @@
-import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import type {
+  FastifyPluginCallback,
+  FastifyReply,
+  FastifyRequest,
+  onRequestHookHandler
+} from "fastify";
 import { createHttpErrorResponse } from "../error-model.js";
 import { evaluatePermissionGuard } from "../permission-guard.js";
 import type { StoreStrategicPlanRepository } from "./store-strategy-repository.js";
@@ -63,8 +68,8 @@ function allowed(request: FastifyRequest, permission: string): boolean {
   );
 }
 
-function requirePermissions(...permissions: string[]) {
-  return async (request: FastifyRequest, reply: FastifyReply) => {
+function requirePermissions(...permissions: string[]): onRequestHookHandler {
+  return (request, reply, done) => {
     const ctx = request.requestContext;
     const params = request.params as StrategyParams;
     if (
@@ -79,7 +84,9 @@ function requirePermissions(...permissions: string[]) {
     }
     if (!permissions.every((permission) => allowed(request, permission))) {
       sendError(request, reply, 403, "FORBIDDEN", "Forbidden.");
+      return;
     }
+    done();
   };
 }
 
@@ -91,9 +98,9 @@ function readProjection(request: FastifyRequest): "approved" | "review" | null {
   return query.projection === "review" ? "review" : null;
 }
 
-export const storeStrategyPlugin: FastifyPluginAsync<
+export const storeStrategyPlugin: FastifyPluginCallback<
   StrategyPluginOptions
-> = async (app, opts) => {
+> = (app, opts, done) => {
   const { storeStrategyRepository: repository, workspaceContextGuardHook } =
     opts;
   // These hooks run before body parsing and the data layer. Authentication
@@ -108,9 +115,9 @@ export const storeStrategyPlugin: FastifyPluginAsync<
     onRequest: [workspaceContextGuardHook, requirePermissions(MANAGE, READ)]
   };
 
-  app.addHook("onSend", async (_request, reply, payload) => {
+  app.addHook("onSend", (_request, reply, payload, next) => {
     reply.header("Cache-Control", "no-store");
-    return payload;
+    next(null, payload);
   });
   // Never pass SQL error detail or JSON parse messages containing private
   // commercial inputs to the shared raw error logger.
@@ -198,4 +205,5 @@ export const storeStrategyPlugin: FastifyPluginAsync<
       }
     }
   );
+  done();
 };
