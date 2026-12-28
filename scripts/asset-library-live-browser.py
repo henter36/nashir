@@ -1,0 +1,126 @@
+"""Local-only end-to-end acceptance: real Vite proxy, Fastify and isolated PostgreSQL.
+Requires explicitly authorized local test servers and Python Playwright/Chromium.
+Never injects identity into production or substitutes fixture API responses.
+"""
+import json
+import os
+import re
+from urllib.request import Request, urlopen
+from playwright.sync_api import sync_playwright, expect
+
+if os.environ.get("NASHIR_ASSET_BROWSER_TEST") != "1":
+    raise SystemExit("Explicit local test authorization required; use isolated test DB only.")
+ORIGIN = "http://127.0.0.1:5173"
+A = "/workspaces/workspace-a"
+B = "/workspaces/workspace-b"
+ASSET_PATH = "/assets"
+PRODUCT_PATH = "/products"
+ASSET_CARD = ".asset-card"
+RELOAD_ASSETS = "إعادة تحميل الأصول"
+GRANTS = "nashir.products.read,nashir.products.manage,nashir.assets.read,nashir.assets.manage,nashir.store_profile.read"
+AUTH = {"x-nashir-local-actor-id": "asset-browser-test", "x-nashir-local-workspaces": "workspace-a,workspace-b", "x-nashir-granted-permissions": GRANTS}
+ASSET_NAME = "REAL-ASSET-RECOVERY"
+MOCK = "MOCK-ASSET-DO-NOT-USE"
+
+def post(path, body, key):
+    req = Request(ORIGIN + path, data=json.dumps(body).encode(), headers={**AUTH, "Content-Type": "application/json", "Idempotency-Key": key}, method="POST")
+    with urlopen(req, timeout=10) as response:
+        assert response.status == 201
+        return json.load(response)
+
+def read(path):
+    with urlopen(Request(ORIGIN + path, headers=AUTH), timeout=10) as response:
+        return json.load(response)
+
+assert read(A + ASSET_PATH)["meta"]["count"] == 0, "Requires an empty isolated workspace-a"
+one = post(A + PRODUCT_PATH, {"name": "DUPLICATE-PRODUCT-NAME"}, "asset-product-a-001")["product"]
+two = post(A + PRODUCT_PATH, {"name": "DUPLICATE-PRODUCT-NAME"}, "asset-product-a-002")["product"]
+foreign = post(B + PRODUCT_PATH, {"name": "FOREIGN-PRODUCT"}, "asset-product-b-001")["product"]
+post(B + ASSET_PATH, {"name": "FOREIGN-ASSET", "type": "image", "linkedProductId": foreign["productId"]}, "asset-foreign-001")
+
+calls = []
+errors = []
+flags = {"lose": True, "deny": False}
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=os.environ.get("NASHIR_CHROMIUM_EXECUTABLE"), headless=True, args=["--no-sandbox"])
+    page = browser.new_page(viewport={"width":1440,"height":960})
+    page.set_default_timeout(12000)
+    page.on("pageerror",lambda error: errors.append(str(error)))
+    page.add_init_script("localStorage.setItem('nashir_mock_asset_library', JSON.stringify({assets:[{id:'demo',name:'"+MOCK+"'}]}))")
+
+    def proxy(route):
+        request = route.request
+        assert request.url.startswith(ORIGIN + "/workspaces/")
+        headers = {**request.headers, **AUTH}
+        if flags["deny"] and ASSET_PATH in request.url:
+            headers["x-nashir-granted-permissions"] = "nashir.products.read"
+        calls.append((request.method, request.url, headers.get("idempotency-key")))
+        if flags["lose"] and request.method=="POST" and request.url.endswith(ASSET_PATH):
+            flags["lose"] = False
+            # Execute the real network request then discard the actual response.
+            result = route.fetch(headers=headers)
+            assert result.status == 201
+            route.abort("failed")
+        else:
+            route.continue_(headers=headers)
+    page.route(ORIGIN+"/workspaces/**",proxy)
+
+    def navigate_assets():
+        page.locator(".sidebar-nav").get_by_role("button",name="مكتبة الأصول",exact=True).click()
+    page.goto(ORIGIN)
+    navigate_assets()
+    expect(page.get_by_text("مكتبة الأصول الفعلية فارغة.",exact=True)).to_be_visible()
+    expect(page.locator("body")).not_to_contain_text(MOCK)
+    expect(page.locator("body")).not_to_contain_text("FOREIGN-ASSET")
+    print("PASS actual empty and no seeded/foreign assets")
+
+    page.get_by_role("button",name="إضافة أصل",exact=True).click()
+    expect(page.get_by_label("ربط بمنتج").locator("option")).to_have_count(3)
+    page.get_by_label("اسم الأصل").fill(ASSET_NAME)
+    page.get_by_label("ربط بمنتج").select_option(two["productId"])
+    page.get_by_label("فئة الاستخدام المعلنة").select_option("owned")
+    page.get_by_label("رابط الأصل (اختياري)").fill("https://asset-test.invalid/metadata-only.jpg")
+    page.get_by_role("button",name="حفظ الأصل",exact=True).click()
+    expect(page.get_by_role("button",name="إعادة محاولة الحفظ",exact=True)).to_be_visible()
+    expect(page.get_by_label("اسم الأصل")).to_be_disabled()
+    page.get_by_role("button",name="إعادة محاولة الحفظ",exact=True).click()
+    expect(page.get_by_text("حُفظ سجل الأصل في مكتبة الأصول.",exact=False)).to_be_visible()
+    expect(page.locator(ASSET_CARD)).to_have_count(1)
+    created = read(A+ASSET_PATH)["data"]
+    assert len(created)==1 and created[0]["linkedProductId"]==two["productId"] and created[0]["linkedName"]==two["name"]
+    assert created[0]["rightsStatus"]=="needs_review" and created[0]["usageRights"]=="owned"
+    assert created[0]["linkedProductId"]!=one["productId"]
+    asset_posts=[c for c in calls if c[0]=="POST" and c[1].endswith(ASSET_PATH)]
+    assert len(asset_posts)==2 and asset_posts[0][2]==asset_posts[1][2]
+    print("PASS canonical duplicate-name product link, lost response/retry, one persisted asset, no approval")
+
+    page.locator(ASSET_CARD).filter(has_text=ASSET_NAME).click()
+    expect(page.locator(".asset-detail-card").get_by_text("تحتاج مراجعة",exact=True)).to_be_visible()
+    assert any(c[0]=="GET" and c[1].endswith("/assets/"+created[0]["assetId"]) for c in calls)
+    page.reload()
+    navigate_assets()
+    expect(page.get_by_role("button",name=re.compile(ASSET_NAME))).to_be_visible()
+    print("PASS real detail endpoint and persistence across reload")
+
+    for i in range(51):
+        post(A+ASSET_PATH,{"name":"PAGINATION-"+str(i),"type":"video"},"asset-page-"+str(i))
+    page.get_by_role("button",name=RELOAD_ASSETS).click()
+    expect(page.locator(ASSET_CARD)).to_have_count(52)
+    assert any("cursor=" in c[1] for c in calls)
+    expect(page.locator("body")).not_to_contain_text("FOREIGN-ASSET")
+    print("PASS real cursor pagination (52 scoped records)")
+
+    flags["deny"]=True
+    page.get_by_role("button",name=RELOAD_ASSETS).click()
+    expect(page.get_by_text("لم يتم التحقق من مكتبة الأصول.",exact=False)).to_be_visible()
+    expect(page.locator(ASSET_CARD)).to_have_count(0)
+    expect(page.locator("body")).not_to_contain_text(MOCK)
+    flags["deny"]=False
+    page.get_by_role("button",name=RELOAD_ASSETS).click()
+    expect(page.locator(ASSET_CARD)).to_have_count(52)
+    page.get_by_label("البحث في الأصول").fill(ASSET_NAME)
+    expect(page.locator(ASSET_CARD)).to_have_count(1)
+    print("PASS denied load, no fallback, successful retry and scoped search")
+    assert not errors, errors
+    print("PASS no browser exceptions; real backend requests:",len(calls))
+    browser.close()

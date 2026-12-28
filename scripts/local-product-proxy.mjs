@@ -9,6 +9,8 @@ const origin = `http://${host}:${port}`
 const backend = 'http://127.0.0.1:5050'
 const productRoute = '^/workspaces/[^/?#]+/products(?:/[^/?#]+)?(?:\\?.*)?$'
 const storeProfileRoute = '^/workspaces/[^/?#]+/store-profile(?:\\?.*)?$'
+const assetRoute = String.raw`^/workspaces/[^/?#]+/assets(?:/[^/?#]+)?(?:\?.*)?$`
+const assetsRoute = new RegExp(assetRoute)
 const route = new RegExp(productRoute)
 const storeRoute = new RegExp(storeProfileRoute)
 
@@ -22,7 +24,7 @@ function safeSegment(raw) {
 }
 
 function safeProductPath(url) {
-  if (!route.test(url) && !storeRoute.test(url)) return false
+  if (!route.test(url) && !storeRoute.test(url) && !assetsRoute.test(url)) return false
   const [, , workspace, , productId] = url.split('?')[0].split('/')
   return safeSegment(workspace) && (productId === undefined || safeSegment(productId))
 }
@@ -46,6 +48,7 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
       cors: false,
       proxy: {
         [storeProfileRoute]: { target: backend, changeOrigin: false, ws: false },
+        [assetRoute]: { target: backend, changeOrigin: false, ws: false },
         [productRoute]: {
           target: backend,
           changeOrigin: false,
@@ -71,6 +74,10 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
             return reject(res, 403)
           }
           if (!safeProductPath(url)) return reject(res, 404)
+          if (assetsRoute.test(url)) {
+            const detail = url.split('?')[0].split('/').length === 5
+            if (req.method !== 'GET' && (req.method !== 'POST' || detail)) return reject(res, 405)
+          }
           next()
         })
       },
