@@ -51,6 +51,7 @@ async function resetDatabase() {
   try {
     await pool.query(`
       DROP TABLE IF EXISTS
+        assets,
         store_strategic_plans,
         store_profiles,
         audit_events,
@@ -67,7 +68,18 @@ async function resetDatabase() {
   }
 }
 
+async function removeAssetMigration(pool: pg.Pool) {
+  await pool.query("DROP TABLE assets");
+  await pool.query(
+    "ALTER TABLE products DROP CONSTRAINT products_workspace_product_unique"
+  );
+  await pool.query("DELETE FROM schema_migrations WHERE filename = $1", [
+    "20260612000004_asset_metadata.sql"
+  ]);
+}
+
 async function removeStrategyMigration(pool: pg.Pool) {
+  await removeAssetMigration(pool);
   await pool.query("DROP TABLE store_strategic_plans");
   await pool.query("DROP FUNCTION enforce_store_strategic_plan_version()");
   await pool.query(
@@ -101,6 +113,7 @@ async function listPublicTables() {
       FROM information_schema.tables
       WHERE table_schema = 'public'
         AND table_name IN (
+          'assets',
           'schema_migrations',
           'store_profiles',
           'store_strategic_plans',
@@ -147,7 +160,9 @@ describeDb("product persistence infrastructure migrations", () => {
     expect(output).toContain(
       "Applied: 20260612000003_store_strategic_plan_drafts.sql"
     );
+    expect(output).toContain("Applied: 20260612000004_asset_metadata.sql");
     await expect(listPublicTables()).resolves.toEqual([
+      "assets",
       "audit_events",
       "idempotency_records",
       "products",
@@ -254,6 +269,42 @@ describeDb("product persistence infrastructure migrations", () => {
       expect(
         (await pool.query("SELECT * FROM store_strategic_plans")).rowCount
       ).toBe(0);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("adds asset metadata without rewriting existing product, profile or strategy snapshot", async () => {
+    runMigrationCommand("up");
+    const pool = new Pool({ connectionString: getTestDatabaseUrl() });
+    try {
+      await removeAssetMigration(pool);
+      await pool.query(
+        "INSERT INTO products (product_id,workspace_id,name) VALUES ('product','workspace-a','existing')"
+      );
+      await pool.query(
+        "INSERT INTO store_profiles (id,workspace_id,store_name) VALUES ('store','workspace-a','existing')"
+      );
+      await pool.query(`INSERT INTO store_strategic_plans
+        (id,workspace_id,store_id,version,generated_at,created_by,audience_strategy,channel_strategy,
+         messaging_strategy,product_priorities,asset_gaps,campaign_suggestions,plan_30_60_90,risks,confidence,limitations,source_summary,evidence_snapshot)
+        VALUES ('plan','workspace-a','store',1,now(),'actor','[]','{}','[]','[]','[]','[]','{}','[]','[]','[]',
+                '[{"source":"asset_library","status":"unavailable"}]','{"historical":true}')`);
+      const tables = ["products", "store_profiles", "store_strategic_plans"];
+      const before = await Promise.all(
+        tables.map(
+          async (table) => (await pool.query("SELECT * FROM " + table)).rows
+        )
+      );
+      expect(runMigrationCommand("up")).toContain(
+        "Applied: 20260612000004_asset_metadata.sql"
+      );
+      for (const [index, table] of tables.entries()) {
+        expect((await pool.query("SELECT * FROM " + table)).rows).toEqual(
+          before[index]
+        );
+      }
+      expect((await pool.query("SELECT * FROM assets")).rowCount).toBe(0);
     } finally {
       await pool.end();
     }

@@ -54,7 +54,7 @@ describeDb("store strategic plan draft persistence", () => {
   });
   afterEach(async () => {
     await pool.query(
-      "TRUNCATE store_strategic_plans, store_profiles, products, audit_events, idempotency_records"
+      "TRUNCATE assets, store_strategic_plans, store_profiles, products, audit_events, idempotency_records"
     );
   });
   afterAll(async () => {
@@ -135,9 +135,9 @@ describeDb("store strategic plan draft persistence", () => {
     expect(draft.data.sourceInputsSummary).toHaveLength(8);
     expect(draft.data.sourceInputsSummary).toContainEqual({
       source: "asset_library",
-      status: "unavailable",
-      asOf: null,
-      provenance: "unavailable"
+      status: "partial",
+      asOf: expect.any(String),
+      provenance: "canonical_service"
     });
     expect(draft.data.sourceInputsSummary).toContainEqual(
       expect.objectContaining({

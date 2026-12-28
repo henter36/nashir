@@ -1,4 +1,5 @@
 import type { components } from "../../../../src/generated/creator-studio-openapi-types/index.js";
+import type { AssetEvidence } from "../assets/asset-evidence.js";
 import type { StoreProfile } from "../store-profile/store-profile-repository.js";
 import type { StoreStrategicPlanInput } from "./store-strategy-input.js";
 
@@ -31,6 +32,7 @@ export interface DraftEvidence {
     declaredMarketingChannels: Schemas["StoreProfileMarketingChannelCode"][];
   };
   productSummary: ProductEvidence;
+  assetSummary?: AssetEvidence;
 }
 
 const policyKeys = [
@@ -102,10 +104,11 @@ export function constructDraft(params: {
   profile: StoreProfile;
   profileRevision: string;
   products: ProductEvidence;
+  assets: AssetEvidence;
   datedInputs: StoreStrategicPlanInput;
   recordedAt: string;
 }): { response: DraftResponse; evidence: DraftEvidence } {
-  const { profile, products, datedInputs, recordedAt } = params;
+  const { profile, products, assets, datedInputs, recordedAt } = params;
   const profileGaps = missingProfileInputs(profile);
   const missingRequiredInputs: MissingInput[] = [
     ...profileGaps,
@@ -125,7 +128,7 @@ export function constructDraft(params: {
       "available",
       "canonical_service"
     ),
-    unavailable("asset_library"),
+    sourceSummary("asset_library", recordedAt, "partial", "canonical_service"),
     unavailable("channel_readiness"),
     sourceSummary(
       "policies",
@@ -151,7 +154,7 @@ export function constructDraft(params: {
   ];
   const limits = [
     "هذه مسودة تشخيص من البيانات المتاحة، وليست خطة معتمدة أو توليدًا من مزود ذكاء اصطناعي.",
-    "مصدر الأصول غير متاح؛ لا يمكن تقييم حقوق الاستخدام أو الجاهزية.",
+    "بيانات مكتبة الأصول وصفية فقط؛ لا تثبت صلاحية الملفات أو حقوق الاستخدام أو الجاهزية.",
     "اتصال القنوات والتحليلات والإشارات الاجتماعية غير متحقق منها."
   ];
   if (datedInputs.averageOrderValue === null)
@@ -169,7 +172,8 @@ export function constructDraft(params: {
       missingRequiredInputs: profileGaps,
       declaredMarketingChannels
     },
-    productSummary: products
+    productSummary: products,
+    assetSummary: assets
   };
   const response: DraftResponse = {
     projection: "review",
@@ -190,7 +194,7 @@ export function constructDraft(params: {
             ? "تحتاج بيانات الهوية إلى استكمال"
             : "حقول الهوية الأساسية معلنة",
         productClarity: `الكتالوج الفعلي: ${products.total} سجلًا، منها ${products.active} نشطًا؛ ${products.activeWithDescription} نشطًا له وصف.`,
-        assetReadiness: null,
+        assetReadiness: `مكتبة الأصول الفعلية: ${assets.total} سجلًا، منها ${assets.active} نشطًا؛ الحقوق غير معتمدة.`,
         channelReadiness: null,
         riskLevel: null
       },
@@ -209,7 +213,12 @@ export function constructDraft(params: {
       messagingStrategy: [
         "راجع الكلمات والادعاءات والسياسات المعلنة قبل التوصية بمحتوى."
       ],
-      assetGaps: ["لا تتوفر بيانات موثوقة من مكتبة الأصول بعد."],
+      assetGaps: [
+        assets.total === 0
+          ? "لا توجد سجلات أصول في المكتبة."
+          : "سجلات الأصول وصفية ولم تتحقق صلاحية ملفاتها.",
+        "حقوق الاستخدام غير مراجعة؛ لا تستخدم الأصول قبل التحقق."
+      ],
       campaignSuggestions: [],
       thirtySixtyNinetyPlan: {
         days30: ["استكمل البيانات المطلوبة وتحقق من الأصول والقنوات."],
@@ -221,8 +230,8 @@ export function constructDraft(params: {
       ],
       limitations: limits,
       nextAction: profileGaps.length
-        ? "استكمل بيانات إعداد المتجر ومصدر الأصول."
-        : "أكمل مصدر الأصول ثم أعد تقييم المسودة.",
+        ? "استكمل بيانات إعداد المتجر وتحقق من الأصول وحقوقها."
+        : "استكمل مراجعة الأصول وحقوقها ثم أعد تقييم المسودة.",
       confidenceScores: [{ section: "diagnosis", score: null, basis: null }],
       sourceInputsSummary,
       generatedAt: recordedAt,

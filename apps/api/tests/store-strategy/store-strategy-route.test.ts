@@ -148,7 +148,7 @@ describeDb("local strategy routes with real PostgreSQL", () => {
   });
   afterEach(async () => {
     await pool.query(
-      "TRUNCATE store_strategic_plans, store_profiles, products, audit_events, idempotency_records"
+      "TRUNCATE assets, store_strategic_plans, store_profiles, products, audit_events, idempotency_records"
     );
   });
   afterAll(async () => {
