@@ -21,11 +21,7 @@ import {
   LOCAL_PRODUCT_RUNTIME_REQUEST_ENV
 } from "../../src/local-product-runtime.js";
 import { StoreStrategicPlanRepository } from "../../src/store-strategy/store-strategy-repository.js";
-import {
-  getRequiredTestDatabaseUrl,
-  resetDatabase,
-  runMigrationsForTestDatabase
-} from "../helpers/test-db.js";
+import { createLocalE2eTestApp } from "../helpers/local-e2e-test-app.js";
 
 const A = "/workspaces/workspace-a/store-strategic-plans";
 const B = "/workspaces/workspace-b/store-strategic-plans";
@@ -125,26 +121,10 @@ describeDb("local strategy routes with real PostgreSQL", () => {
   let closeRuntime: (() => Promise<void>) | undefined;
 
   beforeAll(async () => {
-    const url = getRequiredTestDatabaseUrl("store strategy routes");
-    pool = new pg.Pool({ connectionString: url });
-    await resetDatabase(pool);
-    runMigrationsForTestDatabase(url);
-    const runtime = createLocalProductRuntimeDependencies({
-      env: {
-        NODE_ENV: "test",
-        DATABASE_URL: url,
-        [LOCAL_PRODUCT_RUNTIME_REQUEST_ENV]: "true"
-      },
-      workspaceMembershipResolver: createLocalE2eWorkspaceMembershipResolver()
-    });
-    if (!runtime) throw new Error("Expected explicitly enabled local runtime");
-    closeRuntime = runtime.close;
-    app = buildApp({
-      logger: false,
-      localE2eAuthGuardHook: createLocalE2eAuthGuardHook(),
-      ...runtime.buildAppOptions
-    });
-    await app.ready();
+    const fixture = await createLocalE2eTestApp("store strategy routes");
+    pool = fixture.pool;
+    app = fixture.app;
+    closeRuntime = fixture.close;
   });
   afterEach(async () => {
     await pool.query(
@@ -152,12 +132,7 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     );
   });
   afterAll(async () => {
-    await app?.close();
     await closeRuntime?.();
-    if (pool) {
-      await resetDatabase(pool);
-      await pool.end();
-    }
   });
 
   async function seed() {

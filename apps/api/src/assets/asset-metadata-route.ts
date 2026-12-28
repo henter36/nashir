@@ -58,8 +58,7 @@ function requirePermission(permission: string): onRequestHookHandler {
     if (
       !request.localE2eAuth ||
       !request.verifiedIdentityContext ||
-      !ctx ||
-      ctx.workspaceId !== params.workspaceId ||
+      ctx?.workspaceId !== params.workspaceId ||
       ctx.actorId !== request.verifiedIdentityContext.actorId
     ) {
       notFound(request, reply);

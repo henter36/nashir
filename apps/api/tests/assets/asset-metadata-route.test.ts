@@ -21,11 +21,7 @@ import {
   createLocalProductRuntimeDependencies,
   LOCAL_PRODUCT_RUNTIME_REQUEST_ENV
 } from "../../src/local-product-runtime.js";
-import {
-  getRequiredTestDatabaseUrl,
-  resetDatabase,
-  runMigrationsForTestDatabase
-} from "../helpers/test-db.js";
+import { createLocalE2eTestApp } from "../helpers/local-e2e-test-app.js";
 
 const A = "/workspaces/workspace-a/assets";
 const B = "/workspaces/workspace-b/assets";
@@ -110,26 +106,10 @@ describeDb("asset local HTTP contract with PostgreSQL", () => {
   let app: FastifyInstance;
   let closeRuntime: (() => Promise<void>) | undefined;
   beforeAll(async () => {
-    const url = getRequiredTestDatabaseUrl("asset HTTP routes");
-    pool = new pg.Pool({ connectionString: url });
-    await resetDatabase(pool);
-    runMigrationsForTestDatabase(url);
-    const runtime = createLocalProductRuntimeDependencies({
-      env: {
-        NODE_ENV: "test",
-        DATABASE_URL: url,
-        [LOCAL_PRODUCT_RUNTIME_REQUEST_ENV]: "true"
-      },
-      workspaceMembershipResolver: createLocalE2eWorkspaceMembershipResolver()
-    });
-    if (!runtime) throw new Error("Expected local dependencies");
-    closeRuntime = runtime.close;
-    app = buildApp({
-      logger: false,
-      localE2eAuthGuardHook: createLocalE2eAuthGuardHook(),
-      ...runtime.buildAppOptions
-    });
-    await app.ready();
+    const fixture = await createLocalE2eTestApp("asset HTTP routes");
+    pool = fixture.pool;
+    app = fixture.app;
+    closeRuntime = fixture.close;
   });
   beforeEach(async () => {
     await pool.query(
@@ -142,12 +122,7 @@ describeDb("asset local HTTP contract with PostgreSQL", () => {
     );
   });
   afterAll(async () => {
-    await app?.close();
     await closeRuntime?.();
-    if (pool) {
-      await resetDatabase(pool);
-      await pool.end();
-    }
   });
 
   async function request(options: InjectOptions) {
