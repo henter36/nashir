@@ -1,5 +1,6 @@
 import pg from "pg";
 
+import { AssetMetadataRepository } from "./assets/asset-metadata-repository.js";
 import { AuditRepository } from "./audit/audit-repository.js";
 import type { BuildAppOptions } from "./app.js";
 import { IdempotencyRepository } from "./idempotency/idempotency-repository.js";
@@ -27,7 +28,12 @@ type LocalProductRuntimeBuildAppOptions = Required<
 
 export interface LocalProductRuntimeDependencies {
   buildAppOptions: LocalProductRuntimeBuildAppOptions &
-    Pick<BuildAppOptions, "storeProfileRepository" | "storeStrategyRepository">;
+    Pick<
+      BuildAppOptions,
+      | "storeProfileRepository"
+      | "storeStrategyRepository"
+      | "assetMetadataRepository"
+    >;
   close: () => Promise<void>;
 }
 
@@ -95,7 +101,8 @@ export function createLocalProductRuntimeDependencies(
       ...(options.workspaceMembershipResolver
         ? {
             storeProfileRepository: new StoreProfileRepository(pool),
-            storeStrategyRepository: new StoreStrategicPlanRepository(pool)
+            storeStrategyRepository: new StoreStrategicPlanRepository(pool),
+            assetMetadataRepository: new AssetMetadataRepository(pool)
           }
         : {}),
       idempotencyRepository: new IdempotencyRepository(pool),

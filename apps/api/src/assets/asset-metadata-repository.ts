@@ -81,13 +81,21 @@ class MissingProductError extends Error {}
 
 const timestamp = z
   .string()
+  .datetime({ offset: true })
   .refine(
     (value) =>
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/u.test(
         value
-      ) && Number.isFinite(Date.parse(value))
+      ) &&
+      !value.startsWith("0000") &&
+      Number.isFinite(Date.parse(value)) &&
+      (value.endsWith("Z") || Number(value.slice(-5, -3)) <= 14)
   );
-const cursorSchema = z.object({ timestamp, id: z.string().min(1) }).strict();
+const identifier = z
+  .string()
+  .min(1)
+  .refine((value) => !value.includes("\u0000") && value.trim().length > 0);
+const cursorSchema = z.object({ timestamp, id: identifier }).strict();
 const listSchema = z
   .object({
     limit: z.number().int().min(1).max(100).default(25),
@@ -95,7 +103,7 @@ const listSchema = z
     cursor: z.string().min(1).max(2048).optional(),
     status: z.enum(["draft", "active", "archived"]).optional(),
     type: z.enum(["image", "video", "document", "audio", "other"]).optional(),
-    linkedProductId: z.string().min(1).optional(),
+    linkedProductId: identifier.optional(),
     updatedAfter: timestamp.optional()
   })
   .strict();
@@ -116,7 +124,7 @@ export class AssetMetadataRepository {
     this.audit = new AuditRepository(db);
   }
 
-  // Internal-only entry point. Future public routes must enforce live membership and RBAC.
+  // Caller must enforce current scoped membership and RBAC before creation or replay.
   async createMetadata(params: CreateParams): Promise<CreateResult> {
     const input = parseAssetCreateInput(params.body);
     const key = params.idempotencyKey.trim();
