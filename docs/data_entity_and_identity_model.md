@@ -111,6 +111,7 @@ The goal is to prevent prototype UI state, display names, or temporary local dat
 - **Canonical ID:** `assetId`
 - **Owned by:** Asset library.
 - **Key fields:** workspaceId, name, type, url, thumbnailUrl, linkedType, linkedEntityId, linkedNameSnapshot, channel, rightsStatus, quality, tags, notes, updatedAt.
+- **Metadata execution boundary:** accepted Asset contract is the source of truth for persisted fields; merchant usageRights is a declaration, metadata rightsStatus is restricted to needs_review/unknown, and approved/rejected are reserved for a separate human decision. Metadata lifecycle is independent from rights eligibility. HTTP(S) reference metadata only; no file storage, retrieval or rights verification. Linked display name is derived from a same-workspace Product identity. UI-only legacy labels, tags, channel, notes and later campaign/content links are not authority for this bounded slice.
 - **References:** workspaceId, productId when linked to a product, campaignId or contentOutputId when later linked to campaign/content.
 - **Consumers:** AssetGapReport, CampaignWizard, ContentStudio, PublishingReadiness.
 - **V1 status:** conceptual contract.
