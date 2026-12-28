@@ -6,7 +6,7 @@ const reference = text.refine((value) => {
   if (
     !/^https?:\/\/[^/?#@\s]+(?:[/?#]|$)/iu.test(value) ||
     /[\\\s]/u.test(value) ||
-    Array.from(value).some((character) => character.charCodeAt(0) < 32)
+    Array.from(value).some((character) => (character.codePointAt(0) ?? 0) < 32)
   )
     return false;
   try {
@@ -39,9 +39,8 @@ export function parseAssetCreateInput(body: unknown) {
   const result = schema.safeParse(body);
   if (!result.success) return null;
   // The display hint is not canonical identity or material request intent.
-  const { linkedName: _hint, ...canonical } = result.data;
-  void _hint;
-  return canonical;
+  delete result.data.linkedName;
+  return result.data;
 }
 
 export type AssetMetadataInput = NonNullable<

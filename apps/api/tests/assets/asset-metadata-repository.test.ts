@@ -183,22 +183,22 @@ describeDb("asset metadata persistence", () => {
   it("enforces foreign keys, paired product identity and unreviewed rights at database boundary", async () => {
     await expect(
       pool.query(
-        "INSERT INTO assets (id,workspace_id,name,type,rights_status) VALUES ('x','workspace-a','x','image','approved')"
+        "INSERT INTO assets (id,workspace_id,name,type,usage_rights,rights_status) VALUES ('x','workspace-a','x','image','unknown','approved')"
       )
     ).rejects.toThrow(/check constraint/);
     await expect(
       pool.query(
-        "INSERT INTO assets (id,workspace_id,name,type,product_id,linked_name_snapshot) VALUES ('x','workspace-a','x','image','b1','foreign')"
+        "INSERT INTO assets (id,workspace_id,name,type,usage_rights,product_id,linked_name_snapshot) VALUES ('x','workspace-a','x','image','unknown','b1','foreign')"
       )
     ).rejects.toThrow(/foreign key constraint/);
     await expect(
       pool.query(
-        "INSERT INTO assets (id,workspace_id,name,type,linked_name_snapshot) VALUES ('x','workspace-a','x','image','orphan')"
+        "INSERT INTO assets (id,workspace_id,name,type,usage_rights,linked_name_snapshot) VALUES ('x','workspace-a','x','image','unknown','orphan')"
       )
     ).rejects.toThrow(/check constraint/);
     await expect(
       pool.query(
-        "INSERT INTO assets (id,workspace_id,name,type,url) VALUES ('x','workspace-a','x','image','file:///secret')"
+        "INSERT INTO assets (id,workspace_id,name,type,usage_rights,url) VALUES ('x','workspace-a','x','image','unknown','file:///secret')"
       )
     ).rejects.toThrow(/check constraint/);
   });

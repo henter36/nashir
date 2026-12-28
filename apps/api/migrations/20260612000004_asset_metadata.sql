@@ -11,7 +11,8 @@ CREATE TABLE assets (
   url text CHECK (url IS NULL OR url ~* '^https?://[^/?#@[:space:]]+([/?#]|$)'),
   preview_url text CHECK (preview_url IS NULL OR preview_url ~* '^https?://[^/?#@[:space:]]+([/?#]|$)'),
   rights_status text NOT NULL DEFAULT 'needs_review' CHECK (rights_status IN ('needs_review', 'unknown')),
-  usage_rights text NOT NULL DEFAULT 'unknown' CHECK (usage_rights IN ('owned', 'licensed', 'user_generated', 'unknown')),
+  -- The repository supplies the contract default; direct writes must declare the category.
+  usage_rights text NOT NULL CHECK (usage_rights IN ('owned', 'licensed', 'user_generated', 'unknown')),
   source text,
   quality text,
   status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'archived')),
