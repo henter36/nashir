@@ -4,6 +4,7 @@ import { AuditRepository } from "./audit/audit-repository.js";
 import type { BuildAppOptions } from "./app.js";
 import { IdempotencyRepository } from "./idempotency/idempotency-repository.js";
 import { ProductRepository } from "./products/product-repository.js";
+import { StoreStrategicPlanRepository } from "./store-strategy/store-strategy-repository.js";
 import { StoreProfileRepository } from "./store-profile/store-profile-repository.js";
 import type { WorkspaceMembershipResolver } from "./workspace-context-guard.js";
 
@@ -26,7 +27,7 @@ type LocalProductRuntimeBuildAppOptions = Required<
 
 export interface LocalProductRuntimeDependencies {
   buildAppOptions: LocalProductRuntimeBuildAppOptions &
-    Pick<BuildAppOptions, "storeProfileRepository">;
+    Pick<BuildAppOptions, "storeProfileRepository" | "storeStrategyRepository">;
   close: () => Promise<void>;
 }
 
@@ -92,7 +93,10 @@ export function createLocalProductRuntimeDependencies(
       productRepository: new ProductRepository(pool),
       // StoreProfile is exposed only when the explicit local E2E membership resolver is provided.
       ...(options.workspaceMembershipResolver
-        ? { storeProfileRepository: new StoreProfileRepository(pool) }
+        ? {
+            storeProfileRepository: new StoreProfileRepository(pool),
+            storeStrategyRepository: new StoreStrategicPlanRepository(pool)
+          }
         : {}),
       idempotencyRepository: new IdempotencyRepository(pool),
       auditRepository: new AuditRepository(pool),
