@@ -92,6 +92,10 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
     }
   }
 
+  let saveLabel = "حفظ الأصل";
+  if (saving) saveLabel = "جاري الحفظ…";
+  else if (uncertain) saveLabel = "إعادة محاولة الحفظ";
+
   const loaded = snapshot.status === "ready";
   const rows = snapshot.rows;
   const filtered = rows.filter((asset) => (filter === "all" || asset.type === filter) &&
@@ -116,10 +120,10 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
           <label><span>ربط بمنتج</span><select value={draft.linkedProductId} disabled={saving || uncertain || catalog.status!=="ready"} onChange={(e)=>change("linkedProductId",e.target.value)}><option value="">أصل عام</option>{catalog.products.map((product)=><option key={product.productId} value={product.productId}>{product.name}</option>)}</select></label>
           <label><span>فئة الاستخدام المعلنة</span><select value={draft.usageRights} disabled={saving || uncertain} onChange={(e)=>change("usageRights",e.target.value)}>{Object.entries(usage).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
           <label><span>الجودة المعلنة</span><select value={draft.quality} disabled={saving || uncertain} onChange={(e)=>change("quality",e.target.value)}><option value="">غير مقاسة</option>{Object.entries(quality).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
-          <button className="primary-action" type="submit" disabled={saving}>{saving ? "جاري الحفظ…" : uncertain ? "إعادة محاولة الحفظ" : "حفظ الأصل"}</button>
+          <button className="primary-action" type="submit" disabled={saving}>{saveLabel}</button>
         </form>
         <div className="upload-guidance"><AlertTriangle size={18}/><p>تبقى حقوق الاستخدام بحاجة إلى مراجعة، حتى لو أعلنت أنك تملك الأصل. لا رفع أو تنزيل أو استخدام في حملة من هذه الخدمة.</p></div>
-        {notice && <div className="asset-notice" role="status">{notice}</div>}
+        {notice && <output className="asset-notice">{notice}</output>}
       </section>}
       <section className="stats-grid">
         <Stat title="إجمالي السجلات" value={loaded?rows.length:"—"} icon={FolderOpen}/>
@@ -135,9 +139,9 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
       <section className="assets-layout">
         <article className="assets-grid-card">
           <div className="card-header"><div><h2>الأصول</h2><p>اختر سجلًا لعرض بياناته من الخادم.</p></div>{loaded&&<span>{filtered.length} أصل</span>}</div>
-          {snapshot.status==="loading" && <p role="status">جاري تحميل الأصول من الخادم…</p>}
+          {snapshot.status==="loading" && <output>جاري تحميل الأصول من الخادم…</output>}
           {snapshot.status==="failed" && <p role="alert">{snapshot.error} لم يتم التحقق من مكتبة الأصول.</p>}
-          {loaded && !filtered.length && <p role="status">{rows.length?"لا توجد نتائج مطابقة.":"مكتبة الأصول الفعلية فارغة."}</p>}
+          {loaded && !filtered.length && <output>{rows.length?"لا توجد نتائج مطابقة.":"مكتبة الأصول الفعلية فارغة."}</output>}
           <div className="asset-grid">{filtered.map((asset)=>{
             return <button type="button" className={"asset-card "+(detail.id===asset.assetId?"selected":"")} key={asset.assetId} onClick={()=>void select(asset.assetId)}>
               <div className={"asset-preview "+asset.type}><AssetIcon type={asset.type} size={28}/></div><div className="asset-body"><strong>{asset.name}</strong><span>{asset.linkedName || "أصل عام"}</span></div>
@@ -147,7 +151,9 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
         </article>
         <aside className="asset-detail-card">
           <h2>تفاصيل الأصل</h2>
-          {!selected && (detail.status==="loading" ? <p role="status">جاري تحميل التفاصيل…</p> : detail.status==="failed" ? <div role="alert"><p>{detail.error}</p><button className="secondary-action" onClick={()=>void select(detail.id)}>إعادة تحميل التفاصيل</button></div> : <p>اختر أصلًا محفوظًا لعرض بياناته.</p>)}
+          {!selected && detail.status==="loading" && <output>جاري تحميل التفاصيل…</output>}
+          {!selected && detail.status==="failed" && <div role="alert"><p>{detail.error}</p><button className="secondary-action" onClick={()=>void select(detail.id)}>إعادة تحميل التفاصيل</button></div>}
+          {!selected && detail.status!=="loading" && detail.status!=="failed" && <p>اختر أصلًا محفوظًا لعرض بياناته.</p>}
           {selected && <><div className="detail-preview"><AssetIcon type={selected.type} size={42}/></div><h2>{selected.name}</h2>
             <Info label="نوع الأصل" value={types[selected.type]}/><Info label="رابط مرجعي" value={selected.url || "غير محدد"}/><Info label="المنتج المرتبط" value={selected.linkedName || "عام"}/>
             <Info label="الحالة" value={statuses[selected.status]}/><Info label="حالة الحقوق" value={rights[selected.rightsStatus]}/><Info label="فئة الاستخدام المعلنة" value={usage[selected.usageRights] || "غير محددة"}/>

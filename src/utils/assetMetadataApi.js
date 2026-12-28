@@ -3,7 +3,7 @@ import { getProductCatalogApiConfig, createIdempotencyKey } from "./productCatal
 export const ASSET_TYPES = ["image", "video", "document", "audio", "other"];
 export const ASSET_RIGHTS = ["needs_review", "unknown", "approved", "rejected"];
 export const ASSET_USAGE = ["owned", "licensed", "user_generated", "unknown"];
-const STATUSES = ["draft", "active", "archived"];
+const STATUSES = new Set(["draft", "active", "archived"]);
 const optionalText = ["url", "previewUrl", "linkedProductId", "linkedName", "source", "quality"];
 
 const messages = {
@@ -51,7 +51,7 @@ function validAsset(asset, workspaceId, id) {
     asset.workspaceId === workspaceId && (!id || asset.assetId === id) &&
     typeof asset.name === "string" && asset.name.trim().length > 0 &&
     ASSET_TYPES.includes(asset.type) && ASSET_RIGHTS.includes(asset.rightsStatus) &&
-    STATUSES.includes(asset.status) && (asset.usageRights === undefined || ASSET_USAGE.includes(asset.usageRights)) &&
+    STATUSES.has(asset.status) && (asset.usageRights === undefined || ASSET_USAGE.includes(asset.usageRights)) &&
     typeof asset.version === "string" && /^\d+$/.test(asset.version) && Number(asset.version) > 0 &&
     ["createdAt", "updatedAt"].every((field) => typeof asset[field] === "string" && Number.isFinite(Date.parse(asset[field]))) &&
     optionalText.every((field) => asset[field] == null || typeof asset[field] === "string");
