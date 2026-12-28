@@ -100,11 +100,11 @@ A useful store strategy requires enough data to distinguish facts from assumptio
 
 ### Approved StoreProfile boundary (2026-12-25)
 
-The expanded StoreProfile contract is the target shape for merchant-declared stable facts, audience/brand defaults and policy answers. The original five fields remain valid; optional fields may be incomplete during store setup. Strategy readiness must assess missing/unknown fields separately from profile status. The contract does not claim that the expanded runtime has been implemented.
+The expanded StoreProfile contract is the target shape for merchant-declared stable facts, audience/brand defaults and policy answers. The original five fields remain valid; optional fields may be incomplete during store setup. Strategy readiness must assess missing/unknown fields separately from profile status. The expanded StoreProfile runtime and existing UI were accepted in #262/#263 with local real database and browser evidence; this does not imply production authentication or complete strategy readiness.
 
 Sales destinations, one primary conversion destination and marketing preferences are distinct. StoreProfile URLs are merchant-declared, not connection or verification evidence. ChannelConnection alone owns actual authorization/connection state. Product and asset summaries are derived from the corresponding canonical services; never copy mock defaults into profile facts.
 
-Business goal, marketing-budget range, average-order-value range and current conversion range or unknown, with optional margin band, are dated strategy inputs. Each approved strategy version must snapshot their source, freshness and limitations; no estimate becomes a verified fact or updates the stable StoreProfile automatically. The detailed durable strategy contract and runtime remain a separate slice.
+Business goal, marketing-budget range, average-order-value range and current conversion range or unknown, with optional margin band, are dated strategy inputs. Each approved strategy version must snapshot their source, freshness and limitations; no estimate becomes a verified fact or updates the stable StoreProfile automatically. The durable strategy contract is reconciled separately below; strategy persistence and provider/runtime remain separate gates.
 
 ## 6. Strategy Output Contract
 
@@ -131,6 +131,29 @@ Business goal, marketing-budget range, average-order-value range and current con
 Campaigns must snapshot recommendations when created.
 
 Strategy refresh requires human confirmation.
+
+**Durable strategy boundary (2026-12-28, RBAC #264).** The existing API/ERD
+and executable OpenAPI define an immutable version and only five
+operations: latest, detail, create, submit review, approve. Dated input
+bands are merchant-declared, task-limited review evidence; source
+availability and freshness are server-derived; each of the eight defined
+source codes has exactly one explicit status, including unavailable. Missing required canonical
+source (including live AssetLibrary) permits an incomplete draft, not a
+fabricated empty summary nor submission/approval. A verified empty
+collection is different from unavailable. Explicit unknown average
+order value/conversion remains a limitation. No invented confidence
+score; unassessed is null. An approved recommendation projection must
+not include proprietary input bands, raw payloads or private evidence
+even indirectly in free text. Approved, currently applicable exact
+versions alone may provide campaign suggestions; historical version
+and approval remain intact when current material facts change, with
+stale/unverified applicability exposed. Manual campaigns remain
+available. Owner/admin may explicitly approve their own internal strategy
+version with audited self-approval and verified current membership role;
+no inference from permission combinations, no content/publishing exception.
+The first draft contract is bounded deterministic evidence-based
+diagnosis only; paid generation, provider calls, and automation remain
+separate approved execution gates.
 
 ## 7. AI Task Taxonomy
 

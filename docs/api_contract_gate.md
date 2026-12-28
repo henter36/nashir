@@ -97,11 +97,11 @@ Route shape:
 |---|---|---|---|---|---|---|
 | GET | `/workspaces/{workspaceId}/store-profile` | Read StoreProfile. | Workspace path. | StoreProfile. | V1 | One StoreProfile per Workspace. |
 | PUT | `/workspaces/{workspaceId}/store-profile` | Update StoreProfile. | StoreProfile fields. | Updated StoreProfile. | V1 | AI must not mutate without review. |
-| GET | `/workspaces/{workspaceId}/store-strategic-plans/latest` | Read latest plan. | Workspace path. | Latest StoreStrategicPlan. | V1 | Empty state if none. |
+| GET | `/workspaces/{workspaceId}/store-strategic-plans/latest` | Read latest visible plan. | Workspace path; approved (default) or authorized review projection. | Highest approved version or latest non-archived review version. | V1 | Non-disclosing 404 if none visible. |
 | GET | `/workspaces/{workspaceId}/store-strategic-plans/{planId}` | Read plan by ID. | Plan path. | StoreStrategicPlan. | V1 | Versioned. |
-| POST | `/workspaces/{workspaceId}/store-strategic-plans` | Create strategy plan. | Evidence pack or structured input snapshot. | Created StoreStrategicPlan. | V1 | Derived output. |
-| POST | `/workspaces/{workspaceId}/store-strategic-plans/{planId}/review` | Mark/send plan for review. | Review metadata. | Updated status. | V1 | No auto-approval. |
-| POST | `/workspaces/{workspaceId}/store-strategic-plans/{planId}/approve` | Approve plan. | Actor/review decision. | Approved plan. | V1 | Auditable. |
+| POST | `/workspaces/{workspaceId}/store-strategic-plans` | Create immutable strategy draft version. | Dated merchant-declared inputs only; server captures canonical evidence. | Draft review projection. | V1 | Derived, no paid/provider execution in this slice. |
+| POST | `/workspaces/{workspaceId}/store-strategic-plans/{planId}/review` | Submit exact version for review. | Exact version. | Ready-for-review version. | V1 | Requires sufficient current evidence; no auto-approval. |
+| POST | `/workspaces/{workspaceId}/store-strategic-plans/{planId}/approve` | Explicitly approve exact reviewed version. | Exact version; actor and decision server-derived. | Approved version. | V1 | Auditable; owner/admin self-confirmation explicitly recorded. |
 | GET | `/workspaces/{workspaceId}/products` | List products. | Filters optional. | Product list. | V1 | Workspace scoped. |
 | POST | `/workspaces/{workspaceId}/products` | Create product. | Product fields. | Created Product. | V1 | Opaque `productId`. |
 | GET | `/workspaces/{workspaceId}/products/{productId}` | Read product. | Product path. | Product. | V1 | Display name is not identity. |
@@ -204,9 +204,55 @@ Conceptual shape:
 
 StoreStrategicPlan is derived.
 
-Campaigns snapshot plan recommendations at creation time.
+**Accepted authority reconciliation (2026-12-28).** Preserve exactly the
+five conceptual operations above. The executable contract is
+`docs/nashir_v1_openapi.yaml`; its dedicated
+`nashir.store_strategy.read/manage/approve` permissions and role matrix
+come from the merged RBAC authority amendment (#264). The API `planId`,
+entity `storeStrategicPlanId` and ERD `id` identify the same immutable
+version; `version` increases per workspace/store. Revisions create a new
+draft version, never update historical output or evidence. No archive
+route is added.
+
+Only merchant-declared dated business goal, budget band, order value and
+conversion (explicit null if unknown), optional margin and as-of date
+are client inputs. The service resolves StoreProfile and canonical source
+snapshots, captures source/freshness/limitations and constructs output.
+A draft can be saved with missing evidence; submission and explicit
+approval require sufficient current required evidence. Missing/unavailable
+asset or product source must not be represented as a verified empty
+catalog. Unknown admissible estimates remain limitations. No paid
+generation or provider execution is introduced by this contract.
+
+General reads default to the highest approved version and safe projection;
+requesting the review projection requires read plus manage or approve.
+The latter exposes only task-limited evidence/dated input bands and
+necessary actor metadata, including `approvedBy` and `selfApproved`.
+The approved projection excludes these private fields; `approvedAt` is
+safe version metadata. No sensitive financial bands or raw evidence may
+be embedded indirectly in recommendation text. Every strategy response
+is private/no-store. Non-disclosing membership and resource checks,
+workspace-scoped references, exact version/state transitions, current
+material-source revalidation, idempotency and append-only audit apply.
+Recheck current authorization on every replay; mutation response
+applicability denotes the original commit and is historical on replay.
+Fresh read and consumption-time revalidation remain necessary. An owner/admin may
+explicitly approve own internal strategy; reviewer self-approval remains
+denied. Resolve the actor’s current owner/admin role from authoritative
+active membership; never infer the role from permission combinations or
+caller-supplied role values. Fail closed for self-approval without trusted
+role evidence. Content approval and publishing rules are unchanged.
+
+Campaigns snapshot only selected safe recommendations from an approved,
+currently applicable plan version at creation. Current/stale/unverified
+applicability is separately derived; it does not rewrite lifecycle status
+or historical snapshots. Revalidate the plan version and relevant product/
+source facts on consumption; stale or unverifiable plans do not drive
+new suggestions. Manual campaign creation remains available.
 
 Campaigns do not mutate StoreStrategicPlan automatically.
+This is a target contract and generated type reconciliation only, not
+acceptance of routes, persistence, real providers or campaign integration.
 
 ## 10. Product and Asset Contracts
 

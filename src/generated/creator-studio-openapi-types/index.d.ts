@@ -752,6 +752,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{workspaceId}/store-strategic-plans/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get latest visible store strategy.
+         * @description Requires nashir.store_strategy.read. Default projection=approved presents only safe approved version recommendations; review projection additionally requires either nashir.store_strategy.manage or nashir.store_strategy.approve and returns task-limited evidence. Reject unauthorized review projection with 403 before lookup; return the same non-disclosing 404 for invisible resources, cross-workspace ids and no visible plan. Server-side projection must omit sensitive inputs and raw payloads from general reads. No client-set workspace identity. Applicability is an independent server-derived current/stale/unverified check of captured material evidence; it never rewrites historical version status. Only approved and current recommendations are eligible for campaign suggestions; manual campaigns remain available. Default selects highest approved version, not the latest draft; review selects highest non-archived version. No visible plan returns 404; no fake seed or fallback.
+         */
+        get: operations["getLatestStoreStrategicPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspaceId}/store-strategic-plans/{planId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an exact store strategy version.
+         * @description Requires nashir.store_strategy.read. Default projection=approved presents only safe approved version recommendations; review projection additionally requires either nashir.store_strategy.manage or nashir.store_strategy.approve and returns task-limited evidence. Reject unauthorized review projection with 403 before lookup; return the same non-disclosing 404 for invisible resources, cross-workspace ids and no visible plan. Server-side projection must omit sensitive inputs and raw payloads from general reads. No client-set workspace identity. Applicability is an independent server-derived current/stale/unverified check of captured material evidence; it never rewrites historical version status. Only approved and current recommendations are eligible for campaign suggestions; manual campaigns remain available. planId identifies one immutable version; archived and unapproved versions are not available in approved projection.
+         */
+        get: operations["getStoreStrategicPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspaceId}/store-strategic-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a new store strategy draft.
+         * @description Requires nashir.store_strategy.manage and nashir.store_strategy.read. Resolve the workspace StoreProfile and canonical evidence server-side; allocate a new immutable planId/version atomically per store, never overwrite a prior version. Derive output only from actual available canonical evidence and bounded deterministic diagnosis in this slice; record missing required inputs and explicit unknowns. No paid provider call, raw evidence upload or caller-supplied plan or approval. Use Idempotency-Key for same actor/workspace/operation/body retries after rechecking current membership and projection authorization; conflicting key reuse returns 409. A draft may be saved with gaps, but cannot be submitted or approved until required evidence is sufficient. A mutation response, including an idempotent replay, reports applicability at the original commit; refresh via GET before using a plan, and revalidate server-side at campaign consumption. Emits audit event.
+         */
+        post: operations["createStoreStrategicPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspaceId}/store-strategic-plans/{planId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit an exact draft version for review.
+         * @description Requires nashir.store_strategy.manage and nashir.store_strategy.read. Human submits the exact immutable draft version only after required StoreProfile, ProductCatalog, AssetLibrary and policy evidence is available/sufficient; explicit permitted unknown estimates remain limitations, never fabricated facts. An unavailable required canonical source is not an empty verified collection. Verify that the plan and captured source references belong to the path workspace, current source facts are not materially stale, and state is draft; stale/version/state/incomplete conflict returns 409. State changes to ready_for_review only. Idempotency-Key prevents repeated submission/audit after rechecking current membership and projection authorization. No approval, model calls or external actions. Response applicability is observed at original commit; replay is historical, not current readiness. Emits audit event.
+         */
+        post: operations["submitStoreStrategicPlanForReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspaceId}/store-strategic-plans/{planId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve an exact reviewed strategy version.
+         * @description Requires nashir.store_strategy.approve and nashir.store_strategy.read. Human initiates approval of the exact ready_for_review version and its immutable output/evidence. Validate version/state, readiness and current material evidence; no automatic approval. Owner/admin may explicitly approve their own internal strategy version, reviewer may not approve their own. Verify the current authoritative workspace membership role for self-approval; never infer owner/admin merely from a combination of permissions or a caller-provided role. If authoritative role evidence is unavailable, fail closed; record actor, exact version, time and server-derived selfApproved in append-only audit. No caller actor/decision field. Stale, incomplete, invalid transition or forbidden self-action returns 409; Idempotency-Key protects same-intent retries after rechecking current membership and projection authorization, and prevents duplicate approval/audit. No content approval, publishing, connector or spending authorization. Response applicability is observed at original commit; replay is historical, never a current-use grant. Campaigns may consume only safe approved currently applicable recommendations after revalidation.
+         */
+        post: operations["approveStoreStrategicPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/{workspaceId}/data-sources": {
         parameters: {
             query?: never;
@@ -2384,6 +2484,221 @@ export interface components {
             data: components["schemas"]["StoreProfile"];
         };
         /** @enum {string} */
+        StoreStrategicPlanStatus: "draft" | "ready_for_review" | "approved" | "archived";
+        /** @description Merchant-declared non-negative monetary band in currency units, not minor units, exact financial fact or provider quote. The server validates lower <= upper and an accepted currency code. */
+        StoreStrategyMoneyRange: {
+            lower: number;
+            upper: number;
+            currency: string;
+        };
+        /** @description Percentage points from 0 to 100; server validates lower <= upper. */
+        StoreStrategyConversionRange: {
+            lower: number;
+            upper: number;
+        };
+        /** @description Gross margin percentage points, which may be negative; server validates lower <= upper. */
+        StoreStrategyMarginRange: {
+            lower: number;
+            upper: number;
+        };
+        /** @description Create an immutable new draft version for the path workspace and its current StoreProfile. Only dated merchant inputs accepted; identity, source snapshots, output, estimates, approval and state are server-owned. No provider call or paid generation in this slice. */
+        StoreStrategicPlanCreateRequest: {
+            /**
+             * Format: date
+             * @description Date to which the merchant declares the inputs refer; server rejects a future date.
+             */
+            asOf: string;
+            /** @description Merchant-declared goal; never interpreted as verified results or a spending authorization. */
+            businessGoal: string;
+            monthlyMarketingBudget: components["schemas"]["StoreStrategyMoneyRange"];
+            /** @description Explicit null means merchant-declared unknown, not zero or an inferred value. */
+            averageOrderValue: components["schemas"]["StoreStrategyMoneyRange"] | null;
+            /** @description Explicit null means merchant-declared unknown, not zero or an inferred value. */
+            currentConversionRate: components["schemas"]["StoreStrategyConversionRange"] | null;
+            /** @description Explicit null means merchant-declared unknown, not zero or an inferred value. */
+            grossMargin?: components["schemas"]["StoreStrategyMarginRange"] | null;
+        };
+        /** @description Exact immutable version of the plan addressed by planId; server validates version, current lifecycle state and source workspace atomically. Actor and decision are server-derived. */
+        StoreStrategicPlanVersionRequest: {
+            version: number;
+        };
+        /** @enum {string} */
+        StoreStrategySourceCode: "store_profile" | "product_catalog" | "asset_library" | "channel_readiness" | "policies" | "social_intelligence" | "analytics" | "dated_strategy_inputs";
+        /** @description Safe source metadata only; no raw payload, confidential input, personal data, secret or account evidence. Availability and freshness are server-derived, not caller-supplied; unavailable is never an empty verified collection. */
+        StoreStrategySourceSummary: {
+            source: components["schemas"]["StoreStrategySourceCode"];
+            /** @enum {string} */
+            status: "available" | "partial" | "stale" | "unavailable";
+            /** Format: date-time */
+            asOf: string | null;
+            /** @enum {string} */
+            provenance: "merchant_declared" | "canonical_service" | "derived" | "assumption" | "unavailable";
+        } & unknown;
+        /** @description Exactly one explicit source summary per canonical source code, including unavailable optional sources. No hidden omission or invented verified empty collection. */
+        StoreStrategySourceSummaries: components["schemas"]["StoreStrategySourceSummary"][] & (unknown & unknown & unknown & unknown & unknown & unknown & unknown & unknown);
+        /** @enum {string} */
+        StoreStrategyMissingInputCode: "storeName" | "businessCategory" | "storeType" | "salesChannels" | "primarySalesChannel" | "targetAudience" | "audienceLocation" | "brandTone" | "preferredChannels" | "product_catalog" | "asset_library" | "policies" | "deliverySpeed" | "returnsPolicy";
+        /** @description No invented readiness, confidence, asset rights, connection, or financial facts. */
+        StoreStrategyDiagnosis: {
+            /** @description Evidence-based assessment; null when not assessable. */
+            readinessStage: string | null;
+            /** @description Evidence-based assessment; null when not assessable. */
+            identityStrength: string | null;
+            /** @description Evidence-based assessment; null when not assessable. */
+            productClarity: string | null;
+            /** @description Evidence-based assessment; null when not assessable. */
+            assetReadiness: string | null;
+            /** @description Evidence-based assessment; null when not assessable. */
+            channelReadiness: string | null;
+            /** @description Evidence-based assessment; null when not assessable. */
+            riskLevel: string | null;
+        };
+        StoreStrategyProductPriority: {
+            /** @description Canonical workspace Product id verified in the captured source snapshot. */
+            productId: string;
+            /** @description Safe recommendation reason; no confidential figures. */
+            reason: string;
+        };
+        /** @description Marketing recommendations, not sales destinations, connected accounts or publishing authorization. Codes cannot occur in more than one group. */
+        StoreStrategyChannelPlan: {
+            primary: components["schemas"]["StoreProfileMarketingChannelCode"][];
+            secondary: components["schemas"]["StoreProfileMarketingChannelCode"][];
+            deferred: components["schemas"]["StoreProfileMarketingChannelCode"][];
+        };
+        StoreStrategyCampaignSuggestion: {
+            /** @description Stable opaque suggestion id scoped to the immutable plan version; not a campaign id. */
+            suggestionId: string;
+            /** @description Verified workspace Product id, or null for store-level suggestion. */
+            productId: string | null;
+            channels: components["schemas"]["StoreProfileMarketingChannelCode"][];
+            objective: string;
+            /** @description Safe, reviewed recommendation, not the raw model response or a spending commitment. */
+            recommendation: string;
+        };
+        StoreStrategyThirtySixtyNinetyPlan: {
+            days30: string[];
+            days60: string[];
+            days90: string[];
+        };
+        /** @description A null score indicates unassessed; never use form completion, a fabricated percentage or an uncalibrated model score as measured confidence. Numeric score requires a documented basis. */
+        StoreStrategyConfidenceScore: {
+            /** @enum {string} */
+            section: "diagnosis" | "audienceStrategy" | "productPriorities" | "channelStrategy" | "messagingStrategy" | "assetGaps" | "campaignSuggestions" | "thirtySixtyNinetyPlan";
+            score: number | null;
+            /** @description Evidence-based explanation; null if not assessed. */
+            basis: string | null;
+        } & unknown;
+        /** @description Safe recommendation projection for this version. Server-owned, curated from structured evidence; never copy a raw model response, confidential input ranges, private evidence, secrets or source payload into any text or nested field. Archived state is reserved; no archive operation is newly authorized. */
+        StoreStrategicPlan: {
+            /** @description Stable opaque id of this immutable version; same entity identity as storeStrategicPlanId and ERD id. */
+            planId: string;
+            workspaceId: string;
+            storeProfileId: string;
+            version: number;
+            status: components["schemas"]["StoreStrategicPlanStatus"];
+            diagnosis: components["schemas"]["StoreStrategyDiagnosis"];
+            audienceStrategy: string[];
+            productPriorities: components["schemas"]["StoreStrategyProductPriority"][];
+            channelStrategy: components["schemas"]["StoreStrategyChannelPlan"];
+            messagingStrategy: string[];
+            assetGaps: string[];
+            campaignSuggestions: components["schemas"]["StoreStrategyCampaignSuggestion"][];
+            thirtySixtyNinetyPlan: components["schemas"]["StoreStrategyThirtySixtyNinetyPlan"];
+            risks: string[];
+            limitations: string[];
+            /** @description Safe recommendation; null if insufficient evidence. */
+            nextAction: string | null;
+            confidenceScores: components["schemas"]["StoreStrategyConfidenceScore"][];
+            sourceInputsSummary: components["schemas"]["StoreStrategySourceSummaries"];
+            /** Format: date-time */
+            generatedAt: string;
+            /** Format: date-time */
+            approvedAt: string | null;
+        };
+        /** @description Task-limited review/management projection; never included in approved/general-read responses or campaign data. Dated inputs are estimates/merchant declarations and not canonical StoreProfile facts. Safe per-source metadata is in data.sourceInputsSummary; do not duplicate it in reviewEvidence. Internal evidence snapshot is version-bound, not an exported raw record. */
+        StoreStrategicPlanReviewEvidence: {
+            datedInputs: components["schemas"]["StoreStrategicPlanCreateRequest"];
+            /** Format: date-time */
+            recordedAt: string;
+            /** @constant */
+            source: "merchant_declared";
+            missingRequiredInputs: components["schemas"]["StoreStrategyMissingInputCode"][];
+            /** @description Authenticated creator actor reference. */
+            createdBy: string;
+            /** @description Authenticated approver actor reference; null until approved. */
+            approvedBy: string | null;
+            /** @description True only for explicit owner/admin approval of own version; null until approved. Server-derived, audit-bound. */
+            selfApproved: boolean | null;
+        };
+        /** @enum {string} */
+        StoreStrategyApplicability: "current" | "stale" | "unverified";
+        /** @description Only approved recommendation projection. No reviewEvidence member and no confidential input or raw-source fields. Captured required sources must be available or sufficient partial; current applicability is a separate live check. */
+        StoreStrategicPlanApprovedResponse: {
+            applicability: components["schemas"]["StoreStrategyApplicability"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            projection: "approved";
+            data: components["schemas"]["StoreStrategicPlan"] & {
+                /** @constant */
+                status?: "approved";
+                /** Format: date-time */
+                approvedAt?: string;
+                sourceInputsSummary?: unknown[] & (unknown & unknown & unknown & unknown & unknown);
+            };
+        };
+        /** @description Only active members with strategy read AND either manage or approve permission. Must never be cached or returned to general readers. */
+        StoreStrategicPlanReviewResponse: {
+            applicability: components["schemas"]["StoreStrategyApplicability"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            projection: "review";
+            data: components["schemas"]["StoreStrategicPlan"];
+            reviewEvidence: components["schemas"]["StoreStrategicPlanReviewEvidence"];
+        };
+        StoreStrategicPlanDraftResponse: components["schemas"]["StoreStrategicPlanReviewResponse"] & {
+            data?: {
+                /** @constant */
+                status?: "draft";
+                approvedAt?: null;
+            };
+            reviewEvidence?: {
+                approvedBy?: null;
+                selfApproved?: null;
+            };
+        };
+        StoreStrategicPlanSubmittedResponse: components["schemas"]["StoreStrategicPlanReviewResponse"] & {
+            data?: {
+                /** @constant */
+                status?: "ready_for_review";
+                approvedAt?: null;
+                sourceInputsSummary?: unknown[] & (unknown & unknown & unknown & unknown & unknown);
+            };
+            reviewEvidence?: {
+                approvedBy?: null;
+                selfApproved?: null;
+                missingRequiredInputs?: unknown[];
+            };
+        };
+        StoreStrategicPlanApprovalResponse: components["schemas"]["StoreStrategicPlanReviewResponse"] & {
+            data?: {
+                /** @constant */
+                status?: "approved";
+                /** Format: date-time */
+                approvedAt?: string;
+                sourceInputsSummary?: unknown[] & (unknown & unknown & unknown & unknown & unknown);
+            };
+            reviewEvidence?: {
+                approvedBy?: string;
+                selfApproved?: boolean;
+                missingRequiredInputs?: unknown[];
+            };
+        };
+        StoreStrategicPlanReadResponse: components["schemas"]["StoreStrategicPlanApprovedResponse"] | components["schemas"]["StoreStrategicPlanReviewResponse"];
+        /** @enum {string} */
         DataSourceStatus: "not_connected" | "connected" | "error" | "expired";
         DataSource: {
             id: string;
@@ -2843,6 +3158,10 @@ export interface components {
         WorkspaceIdPath: string;
         /** @description Stable opaque product identifier. Product names are not identity. */
         ProductIdPath: string;
+        /** @description Opaque identifier of one immutable strategy version, not a store or display name. */
+        StoreStrategicPlanIdPath: string;
+        /** @description Omitted defaults to approved; review requires strategy read AND manage or approve permission. No automatic fallback to a more privileged projection. */
+        StoreStrategicPlanProjectionQuery: "approved" | "review";
         /** @description Stable opaque asset identifier. Asset names and file names are not identity. */
         AssetIdPath: string;
         /** @description Stable opaque campaign content identifier. Campaign content titles are not identity. */
@@ -4674,6 +4993,204 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["PermissionDenied"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+            default: components["responses"]["DefaultError"];
+        };
+    };
+    getLatestStoreStrategicPlan: {
+        parameters: {
+            query?: {
+                /** @description Omitted defaults to approved; review requires strategy read AND manage or approve permission. No automatic fallback to a more privileged projection. */
+                projection?: components["parameters"]["StoreStrategicPlanProjectionQuery"];
+            };
+            header?: {
+                /** @description Optional client request tracking identifier. */
+                "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                /** @description Stable opaque workspace identifier. */
+                workspaceId: components["parameters"]["WorkspaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest visible plan in the explicitly selected projection. */
+            200: {
+                headers: {
+                    /** @description Strategy responses are private and non-cacheable. */
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreStrategicPlanReadResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["PermissionDenied"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+            default: components["responses"]["DefaultError"];
+        };
+    };
+    getStoreStrategicPlan: {
+        parameters: {
+            query?: {
+                /** @description Omitted defaults to approved; review requires strategy read AND manage or approve permission. No automatic fallback to a more privileged projection. */
+                projection?: components["parameters"]["StoreStrategicPlanProjectionQuery"];
+            };
+            header?: {
+                /** @description Optional client request tracking identifier. */
+                "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                /** @description Stable opaque workspace identifier. */
+                workspaceId: components["parameters"]["WorkspaceIdPath"];
+                /** @description Opaque identifier of one immutable strategy version, not a store or display name. */
+                planId: components["parameters"]["StoreStrategicPlanIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact visible version in the requested projection. */
+            200: {
+                headers: {
+                    /** @description Strategy responses are private and non-cacheable. */
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreStrategicPlanReadResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["PermissionDenied"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationFailed"];
+            default: components["responses"]["DefaultError"];
+        };
+    };
+    createStoreStrategicPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required for POST create/link operations to prevent duplicate writes. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+                /** @description Optional client request tracking identifier. */
+                "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                /** @description Stable opaque workspace identifier. */
+                workspaceId: components["parameters"]["WorkspaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreStrategicPlanCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description New version persisted as draft, or original exact response on an authorized same-intent retry. */
+            201: {
+                headers: {
+                    /** @description Strategy responses are private and non-cacheable. */
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreStrategicPlanDraftResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["PermissionDenied"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+            default: components["responses"]["DefaultError"];
+        };
+    };
+    submitStoreStrategicPlanForReview: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required for POST create/link operations to prevent duplicate writes. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+                /** @description Optional client request tracking identifier. */
+                "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                /** @description Stable opaque workspace identifier. */
+                workspaceId: components["parameters"]["WorkspaceIdPath"];
+                /** @description Opaque identifier of one immutable strategy version, not a store or display name. */
+                planId: components["parameters"]["StoreStrategicPlanIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreStrategicPlanVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact version submitted for human review. */
+            200: {
+                headers: {
+                    /** @description Strategy responses are private and non-cacheable. */
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreStrategicPlanSubmittedResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["PermissionDenied"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+            default: components["responses"]["DefaultError"];
+        };
+    };
+    approveStoreStrategicPlan: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Required for POST create/link operations to prevent duplicate writes. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+                /** @description Optional client request tracking identifier. */
+                "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                /** @description Stable opaque workspace identifier. */
+                workspaceId: components["parameters"]["WorkspaceIdPath"];
+                /** @description Opaque identifier of one immutable strategy version, not a store or display name. */
+                planId: components["parameters"]["StoreStrategicPlanIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreStrategicPlanVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Exact reviewed version approved and audit-bound. */
+            200: {
+                headers: {
+                    /** @description Strategy responses are private and non-cacheable. */
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreStrategicPlanApprovalResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["PermissionDenied"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationFailed"];
             default: components["responses"]["DefaultError"];
         };

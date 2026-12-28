@@ -77,11 +77,11 @@ This document does not override implementation contracts; it prepares them. Fina
 
 - **Purpose:** Store-level strategy derived from store setup, products, assets, social intelligence, policies, and later analytics.
 - **Primary key:** `id`
-- **Important fields:** workspace/store references, generated timestamp, readiness stage, identity strength, product clarity, asset readiness, channel readiness, risk level, audience strategy, channel strategy, messaging strategy, 30/60/90 plan, confidence, limitations.
+- **Important fields:** workspace/store references, immutable per-store version, lifecycle status, generated timestamp, readiness stage, identity strength, product clarity, asset readiness, channel readiness, risk level, audience strategy, channel strategy, messaging strategy, product priorities, asset gaps, campaign suggestions, 30/60/90 plan, risks, next action, confidence, limitations; restricted source snapshot and approval metadata.
 - **Foreign keys:** workspace, store profile; optional source report/run references later.
 - **Relationship cardinality:** belongs to workspace/store; consumed by dashboard and campaign creation; may have many product priorities and asset gap reports.
-- **Snapshot fields:** campaign must snapshot selected strategy recommendations at creation.
-- **Notes / caveats:** campaigns must not auto-mutate strategic plans.
+- **Snapshot fields:** immutable bounded evidence snapshot (dated merchant inputs, canonical source facts used, source identity/freshness/limitations); safe recommendation projection and exact-version approval metadata. Campaign snapshots only selected safe approved and current recommendations, not private evidence.
+- **Notes / caveats:** API `planId` and conceptual `storeStrategicPlanId` denote this row id; unique (workspace_id, store_id, version) with atomic allocation and same-workspace store binding. Create a new version for revisions; only explicit lifecycle transitions may update state/approval fields. No auto-approval; owner/admin self-confirmation is recorded, reviewer self-approval forbidden. The independent current/stale/unverified applicability check does not rewrite the historical version. Source id/version or relevant material-fact comparison is required before submission/approval and consumption. Roles/projections follow the RBAC authority amendment (#264); no raw provider payload or secret belongs to the restricted evidence or safe output. Campaigns must not auto-mutate strategic plans. This is target logical storage, not SQL or migration authorization.
 
 ### product_marketing_priorities
 
@@ -403,7 +403,7 @@ Required relationship statements:
 | Workspace | has | ModelRoute | 1 to many | V1 | Route owns model selection |
 | Workspace | has | PromptTemplate | 1 to many | V1 | Versioned prompts |
 | Workspace | has | AuditEvent | 1 to many | V1 | Governance trail |
-| StoreProfile | feeds | StoreStrategicPlan | 1 to many | V1 | Versioning likely |
+| StoreProfile | feeds | StoreStrategicPlan | 1 to many | V1 | Immutable, unique per-store versions |
 | Product | referenced by | Campaign | 1 to many | V1 | Campaign snapshots display values |
 | Product | linked by | Asset | 1 to many optional | V1 | Asset can be general |
 | Product | evaluated by | ProductMarketingPriority | 1 to many | V1 | Persisted or generated decision pending |
@@ -515,6 +515,8 @@ Table: store_strategic_plans
 - id
 - workspace_id
 - store_id
+- version
+- status
 - generated_at
 - readiness_stage
 - identity_strength
@@ -525,10 +527,20 @@ Table: store_strategic_plans
 - audience_strategy
 - channel_strategy
 - messaging_strategy
+- product_priorities
+- asset_gaps
+- campaign_suggestions
 - plan_30_60_90
+- risks
+- next_action
 - confidence
 - limitations
 - source_summary
+- evidence_snapshot (restricted, immutable, structured merchant inputs and normalized source facts; no raw payloads or secrets)
+- created_by
+- approved_by (nullable)
+- approved_at (nullable)
+- self_approved (nullable until approval; server-derived and audit-bound)
 - created_at
 - updated_at
 
