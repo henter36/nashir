@@ -87,7 +87,7 @@ export interface paths {
         put?: never;
         /**
          * Create asset metadata.
-         * @description Creates asset metadata or an asset reference only. This does not upload binary files, approve rights, publish content, execute connectors, or invoke AI.
+         * @description Creates asset metadata or a metadata reference only. UsageRights is a merchant declaration, not verification. Metadata writes may set only needs_review or unknown; approved and rejected require a separately authorized human rights-decision workflow. No binary upload, URL retrieval, rights approval, publishing, connector or AI execution.
          */
         post: operations["createAsset"];
         delete?: never;
@@ -110,7 +110,7 @@ export interface paths {
         get: operations["getAsset"];
         /**
          * Update asset metadata.
-         * @description Updates asset metadata only. Clients must send If-Match or X-Resource-Version for optimistic concurrency. Updating an asset does not approve rights automatically.
+         * @description Updates asset metadata only. Clients must send If-Match or X-Resource-Version for optimistic concurrency. Metadata writes cannot assert approved or rejected rights, and active metadata does not imply rights eligibility. A future rights-decision workflow must revalidate changed material evidence; its execution is outside this slice.
          */
         put: operations["updateAsset"];
         post?: never;
@@ -131,7 +131,7 @@ export interface paths {
         put?: never;
         /**
          * Link asset metadata to product.
-         * @description Links an asset metadata record to a product. This updates metadata only and does not approve asset rights, upload files, publish content, execute connectors, or invoke AI.
+         * @description Links asset metadata to a canonical product in the same workspace. The server derives the product display snapshot; supplied names are never identity. This does not approve asset rights, upload or retrieve files, publish content, execute connectors, or invoke AI.
          */
         post: operations["linkAssetToProduct"];
         delete?: never;
@@ -1574,6 +1574,11 @@ export interface components {
         AssetType: "image" | "video" | "document" | "audio" | "other";
         /** @enum {string} */
         RightsStatus: "needs_review" | "approved" | "rejected" | "unknown";
+        /**
+         * @description Only unreviewed rights states are accepted by metadata writes.
+         * @enum {string}
+         */
+        AssetMetadataRightsStatus: "needs_review" | "unknown";
         /** @enum {string} */
         UsageRights: "owned" | "licensed" | "user_generated" | "unknown";
         /** @enum {string} */
@@ -1610,36 +1615,45 @@ export interface components {
             name: string;
             type: components["schemas"]["AssetType"];
             linkedProductId?: string;
-            /** @description Optional display snapshot for the linked product. It is not product identity. */
+            /** @description Optional display hint only. The server derives the display snapshot from the same-workspace canonical Product; never link by name. */
             linkedName?: string;
             /**
              * Format: uri
-             * @description Optional metadata reference. This does not upload binary files.
+             * @description HTTP(S) metadata reference without embedded credentials. Never fetched, uploaded, verified or treated as rights evidence by this slice.
              */
             url?: string;
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description HTTP(S) metadata reference without embedded credentials. No retrieval or verification.
+             */
             previewUrl?: string;
-            /** @default needs_review */
-            rightsStatus: components["schemas"]["RightsStatus"];
+            /** @description If omitted, server initializes rightsStatus to needs_review. */
+            rightsStatus?: components["schemas"]["AssetMetadataRightsStatus"];
+            /** @description Merchant-declared usage category only; not evidence of approved rights. Server uses unknown when omitted. */
             usageRights?: components["schemas"]["UsageRights"];
             source?: string;
             quality?: string;
+            /** @description Metadata lifecycle only; active does not imply approved rights. Server uses draft when omitted. */
             status?: components["schemas"]["AssetStatus"];
         };
         UpdateAssetRequest: {
             name?: string;
             type?: components["schemas"]["AssetType"];
             linkedProductId?: string;
-            /** @description Optional display snapshot for the linked product. It is not product identity. */
+            /** @description Optional display hint only. The server derives the display snapshot from the same-workspace canonical Product; never link by name. */
             linkedName?: string;
             /**
              * Format: uri
-             * @description Optional metadata reference. This does not upload binary files.
+             * @description HTTP(S) metadata reference without embedded credentials. Never fetched, uploaded, verified or treated as rights evidence by this slice.
              */
             url?: string;
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description HTTP(S) metadata reference without embedded credentials. No retrieval or verification.
+             */
             previewUrl?: string;
-            rightsStatus?: components["schemas"]["RightsStatus"];
+            rightsStatus?: components["schemas"]["AssetMetadataRightsStatus"];
+            /** @description Merchant-declared usage category only; not evidence of approved rights. */
             usageRights?: components["schemas"]["UsageRights"];
             source?: string;
             quality?: string;
@@ -1648,7 +1662,7 @@ export interface components {
         LinkAssetToProductRequest: {
             /** @description Canonical product identifier. */
             productId: string;
-            /** @description Optional display snapshot for the linked product. It is not product identity. */
+            /** @description Optional display hint only. The server derives the display snapshot from the same-workspace canonical Product; never link by name. */
             linkedName?: string;
         };
         AssetResponse: {

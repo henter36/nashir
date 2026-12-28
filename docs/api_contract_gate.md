@@ -287,7 +287,7 @@ Asset conceptual shape:
 - `createdAt`
 - `updatedAt`
 
-Asset rights are not approved automatically.
+Asset metadata create/update accepts only `needs_review` or `unknown` rightsStatus (default `needs_review` at create). usageRights is an unverified merchant declaration, not a rights decision. `approved` and `rejected` remain read states reserved for a separately approved human rights workflow; metadata saving, activation and product linking cannot set either. Material changes cannot silently carry forward obsolete rights eligibility. No rights-decision endpoint is authorized in this slice. Metadata URLs are HTTP(S) references only, without credentials; no binary upload, remote retrieval or storage-provider integration. Canonical links use the same-workspace Product identifier, with a server-derived display snapshot rather than a name lookup.
 
 Campaigns snapshot asset data when selected.
 

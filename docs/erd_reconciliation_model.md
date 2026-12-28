@@ -492,23 +492,26 @@ Table: products
 
 Table: assets
 
-- id
-- workspace_id
-- product_id
+Bounded metadata target reconciled to the accepted Asset API and current Product runtime:
+
+- id (text, canonical assetId)
+- workspace_id (text, trusted route scope)
+- product_id (nullable text; composite `(workspace_id, product_id)` FK to canonical `products(workspace_id, product_id)`)
 - asset_name
 - asset_type
-- url
-- thumbnail_url
-- linked_type
-- linked_name_snapshot
-- channel
-- rights_status
-- quality
-- tags
-- notes
-- status
+- url (nullable HTTP(S) metadata reference only, without credentials)
+- thumbnail_url (nullable API previewUrl metadata reference)
+- linked_name_snapshot (nullable, server-derived from actual linked Product)
+- rights_status (metadata slice only needs_review/unknown; approved/rejected reserved for separately authorized human review)
+- usage_rights (merchant declaration, default unknown)
+- source (nullable declaration)
+- quality (nullable declaration, not a measured or verified score)
+- status (draft/active/archived; default draft; independent of rights)
+- version (positive integer, serialized as API string)
 - created_at
 - updated_at
+
+Same-workspace optional link and unique canonical identity are database-enforced. No file storage reference, URL retrieval, rights approval, content/campaign attachment, or synthetic readiness score in this metadata target. Earlier conceptual fields linked_type, channel, tags and notes are deferred until their contracts are authorized. The historical mixed asset/campaign/content SQL draft is not an executable source; no change to it or to prior applied migrations.
 
 Table: store_strategic_plans
 
