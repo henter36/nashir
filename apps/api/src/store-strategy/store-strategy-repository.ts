@@ -1,3 +1,4 @@
+import { summarizeAssetMetadata } from "../assets/asset-evidence.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   AuditRepository,
@@ -242,6 +243,7 @@ export class StoreStrategicPlanRepository {
       [params.workspaceId, store.id]
     );
     const products = await summarizeProducts(db, params.workspaceId);
+    const assets = await summarizeAssetMetadata(db, params.workspaceId);
     const { response, evidence } = constructDraft({
       planId: randomUUID(),
       version: versions.rows[0].version,
@@ -249,6 +251,7 @@ export class StoreStrategicPlanRepository {
       profile,
       profileRevision: store.revision,
       products,
+      assets,
       datedInputs,
       recordedAt: new Date().toISOString()
     });
