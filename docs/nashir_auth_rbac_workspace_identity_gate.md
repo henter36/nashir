@@ -287,6 +287,92 @@ Approval of these contract permission groups does not authorize backend
 implementation, permission enforcement, route implementation, or generated
 clients.
 
+### Owner-approved StoreStrategicPlan authorization amendment (2026-12-28)
+
+Authority: owner continuation after the explicit role matrix and subsequent
+explicit decision on self-approval, recorded in execution tracker #259. This
+is a dedicated authorization-design amendment to this existing authority, not
+a runtime gate. The 24 core groups and previously approved deferred groups above
+remain unchanged. The following three additional V1 strategy groups are
+approved for the StoreStrategicPlan contract only:
+
+| Permission Group | Action Covered | Authorized active workspace roles | Implementation Status |
+|---|---|---|---|
+| `store_strategy.read` | Read approved strategy recommendations and safe version metadata | owner, admin, editor, reviewer, publisher, analyst, viewer | **CONTRACT ONLY** |
+| `store_strategy.manage` | Create or revise a draft version, submit an exact version for review; request generation only with separately enforced cost and execution controls | owner, admin, editor | **CONTRACT ONLY** |
+| `store_strategy.approve` | Review evidence needed for the decision and explicitly approve an exact version | owner, admin, reviewer | **CONTRACT ONLY** |
+
+Canonical codes are `nashir.store_strategy.read`,
+`nashir.store_strategy.manage`, and `nashir.store_strategy.approve`.
+Do not reuse or expand `nashir.store_profile.update`, `nashir.campaigns.manage`,
+or `nashir.content.approve` to grant these operations. Keep the existing
+seven roles; no new role, implicit provider execution, spending, publication
+or content approval grant.
+
+**Resource scope and data visibility:**
+
+- Require active, authorized workspace membership for every strategy operation;
+  bind the plan and its StoreProfile to the authenticated path workspace. Use
+  the existing non-disclosing 401/403/404 policy, including nested references.
+- Read-only roles receive an approved recommendation projection with safe
+  version metadata, readiness and limitations, not unpublished drafts or
+  underlying evidence. A member with strategy manage or approve permission
+  may read the exact draft/review candidate and the minimum structured,
+  merchant-declared dated inputs and evidence summaries needed for that task.
+  Do not grant access to unrelated provider/account records.
+- Commercial input ranges (marketing budget, order value, conversion or
+  optional margin) stay in the bounded privileged evidence projection. Never
+  expose them through general strategy read, campaign snapshots, analytics
+  summaries, or model output copied verbatim. Access control is server-side
+  and applies to nested objects, list/latest/detail responses, audit and logs.
+  Raw source payloads, personal identifiers beyond necessary actor references,
+  secrets, credentials and vault references are not strategy response fields.
+  A recommendation may specify a non-sensitive action or allocation proportion
+  without exposing the underlying confidential input range.
+- A draft may be submitted for review by a member with strategy manage
+  permission. Only a member with strategy approve permission may explicitly
+  approve the exact reviewed version. Approval must be bound to immutable
+  plan identity/version and evidence; a material revision is a new draft and
+  never inherits approval. No provider, schedule, model or service approves
+  automatically. Reject invalid state/version transitions through the existing
+  error contract.
+- **Explicit owner decision:** an owner or admin may confirm their own strategy
+  version for internal planning. Record approver, version, decision, time and
+  whether creator equals approver in the append-only audit trail. Self-approval
+  is not available to editor or reviewer roles. The separate content
+  self-approval prohibition and human publication confirmation are unchanged.
+- CampaignWizard may consume only an approved exact-version recommendation
+  projection; campaign creation snapshots selected recommendations and never
+  mutates a plan. Existing campaign permissions continue to apply. Manual
+  campaigns remain available without an approved strategy. No automatic
+  campaign creation, ad spend, publishing or connector authorization.
+- The existing conceptual routes in `docs/api_contract_gate.md` (latest, detail,
+  create, review, approve) are the contract reconciliation baseline; do not
+  introduce a parallel plan lifecycle or approve/archive semantics by inference.
+  Resolve latest/detail projection selection, version identity, safe evidence
+  schema and transition/idempotency details in the dedicated API/ERD contract
+  gate, before generated clients and implementation.
+
+Additions to the entity access authority in Section 8: StoreStrategicPlan
+is workspace- and StoreProfile-scoped. Its reader projection uses
+`nashir.store_strategy.read`, draft creation/revision and submission use
+`nashir.store_strategy.manage`, and explicit version approval uses
+`nashir.store_strategy.approve`. Confidential inputs and evidence are subject
+to the preceding projection rules. Cross-workspace and commercial leakage
+risk is HIGH.
+
+**Acceptance boundary:** this amendment authorizes reconciliation of the
+existing API/ERD strategy contract against the three permission groups. It
+does not authorize OpenAPI changes, generated clients, auth enforcement,
+backend routes, SQL, database changes, provider execution or deployment
+in this dedicated authorization amendment. The next contract slice must
+preserve all existing operation permissions and verify positive/negative
+role mappings, active membership, cross-workspace non-disclosure, draft
+visibility and confidential-field non-disclosure, exact-version review,
+owner/admin-only self-approval, and separation from content/publishing
+permissions. Runtime acceptance requires real route and database tests
+after separate bounded authorization.
+
 ### Content authorization and unresolved route-family overlap
 
 The content authorization model is established independently of route-family
