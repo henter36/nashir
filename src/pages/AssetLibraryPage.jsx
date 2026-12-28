@@ -27,6 +27,7 @@ import {
 } from "../utils/assetLibraryStore.js";
 import { useProductCatalogSource } from "../utils/useProductCatalogSource.js";
 import ProductCatalogSourceNotice from "../components/ui/ProductCatalogSourceNotice.jsx";
+import LiveAssetLibrary from "./LiveAssetLibrary.jsx";
 
 const assetsSeed = [
   {
@@ -203,6 +204,10 @@ function getStoredAssetLabel(asset) {
 
 export default function AssetLibraryPage() {
   const catalog = useProductCatalogSource();
+  return catalog.configured ? <LiveAssetLibrary catalog={catalog} styles={styles} Stat={Stat} Info={Info} /> : <DemoAssetLibrary catalog={catalog} />;
+}
+
+function DemoAssetLibrary({ catalog }) {
   const { configured, products } = catalog;
   const [assets, setAssets] = useState(() => configured ? assetsSeed : readAssetLibrary(assetsSeed));
   const [query, setQuery] = useState("");

@@ -13,7 +13,7 @@ test('proxy is opt-in, fixed loopback and disabled for preview/build/production'
   assert.throws(() => localProductServerConfig({ ...approved, nodeEnv: 'production' }))
   assert.equal(config.server.cors, false)
   assert.equal(config.server.strictPort, true)
-  assert.equal(Object.values(config.server.proxy).length, 2)
+  assert.equal(Object.values(config.server.proxy).length, 3)
   assert.ok(Object.values(config.server.proxy).every((value) => value.target === 'http://127.0.0.1:5050' && value.changeOrigin === false && value.ws === false))
   assert.doesNotThrow(() => plugin.configResolved(config))
   for (const change of [{ host: '0.0.0.0' }, { port: 5174 }, { strictPort: false }, { https: {} }]) {
@@ -23,8 +23,8 @@ test('proxy is opt-in, fixed loopback and disabled for preview/build/production'
 
 let middleware
 plugin.configureServer({ middlewares: { use(fn) { middleware = fn } } })
-function invoke(url, { address = '127.0.0.1', headers = {} } = {}) {
-  const request = { url, socket: { remoteAddress: address }, headers: { host: '127.0.0.1:5173', ...headers } }
+function invoke(url, { address = '127.0.0.1', headers = {}, method = 'GET' } = {}) {
+  const request = { url, method, socket: { remoteAddress: address }, headers: { host: '127.0.0.1:5173', ...headers } }
   const response = { statusCode: null, setHeader() {}, end() {} }
   let next = false
   middleware(request, response, () => { next = true })
@@ -50,4 +50,15 @@ test('proxy rejects unrelated routes, encoded path escapes and nonlocal origins/
   assert.equal(invoke(path, { headers: { host: 'example.test:5173' } }).status, 403)
   assert.equal(invoke(path, { headers: { origin: 'http://127.0.0.1:9999' } }).status, 403)
   assert.equal(invoke(path, { headers: { 'sec-fetch-site': 'cross-site' } }).status, 403)
+})
+
+test('asset proxy exposes exactly collection GET/POST and detail GET', () => {
+  assert.equal(invoke('/workspaces/a/assets?limit=50').next, true)
+  assert.equal(invoke('/workspaces/a/assets', { method: 'POST' }).next, true)
+  assert.equal(invoke('/workspaces/a/assets/id').next, true)
+  for (const method of ['PUT', 'PATCH', 'DELETE', 'HEAD']) assert.equal(invoke('/workspaces/a/assets/id', { method }).status, 405)
+  assert.equal(invoke('/workspaces/a/assets/id', { method: 'POST' }).status, 405)
+  assert.equal(invoke('/workspaces/a/assets/id/link-product', { method: 'POST' }).status, 404)
+  assert.equal(invoke('/workspaces/a/assets/id%2Fapprove').status, 404)
+  assert.equal(invoke('/workspaces/a/assets', { headers: { origin: 'https://unknown.invalid' } }).status, 403)
 })
