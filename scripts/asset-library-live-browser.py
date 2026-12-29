@@ -21,6 +21,8 @@ GRANTS = "nashir.products.read,nashir.products.manage,nashir.assets.read,nashir.
 AUTH = {"x-nashir-local-actor-id": "asset-browser-test", "x-nashir-local-workspaces": "workspace-a,workspace-b", "x-nashir-granted-permissions": GRANTS}
 ASSET_NAME = "REAL-ASSET-RECOVERY"
 MOCK = "MOCK-ASSET-DO-NOT-USE"
+SOURCE_FAILURE = "لا تملك الصلاحية المطلوبة لمكتبة الأصول."
+LINKED_SECTION = "سجلات الأصول المرتبطة بالمنتج"
 
 def post(path, body, key):
     req = Request(ORIGIN + path, data=json.dumps(body).encode(), headers={**AUTH, "Content-Type": "application/json", "Idempotency-Key": key}, method="POST")
@@ -40,12 +42,14 @@ post(B + ASSET_PATH, {"name": "FOREIGN-ASSET", "type": "image", "linkedProductId
 
 calls = []
 errors = []
+external_requests = []
 flags = {"lose": True, "deny": False}
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("NASHIR_CHROMIUM_EXECUTABLE"), headless=True, args=["--no-sandbox"])
     page = browser.new_page(viewport={"width":1440,"height":960})
     page.set_default_timeout(12000)
     page.on("pageerror",lambda error: errors.append(str(error)))
+    page.on("request",lambda req: external_requests.append(req.url) if "asset-test.invalid" in req.url else None)
     page.add_init_script("localStorage.setItem('nashir_mock_asset_library', JSON.stringify({assets:[{id:'demo',name:'"+MOCK+"'}]}))")
 
     def proxy(route):
@@ -65,9 +69,29 @@ with sync_playwright() as p:
             route.continue_(headers=headers)
     page.route(ORIGIN+"/workspaces/**",proxy)
 
+    def nav(name):
+        page.locator(".sidebar-nav").get_by_role("button",name=name,exact=True).click()
+
     def navigate_assets():
-        page.locator(".sidebar-nav").get_by_role("button",name="مكتبة الأصول",exact=True).click()
+        nav("مكتبة الأصول")
+
+    def expect_source(count):
+        expect(page.get_by_text(f"مكتبة الأصول الفعلية: {count} سجل وصفي.",exact=True)).to_be_visible()
+
+    def asset_rights_kpi():
+        return page.locator(".kpi-card").filter(has_text="حقوق أصول غير معتمدة").locator("strong")
+
+    def refresh_on_focus():
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+
+    def require_scope():
+        expect(page.locator("body")).not_to_contain_text(MOCK)
+        expect(page.locator("body")).not_to_contain_text("FOREIGN-ASSET")
     page.goto(ORIGIN)
+    expect(page.get_by_text("مكتبة الأصول الفعلية فارغة.",exact=True)).to_be_visible()
+    expect(asset_rights_kpi()).to_have_text("0")
+    require_scope()
+    print("PASS dashboard verified empty, not unavailable")
     navigate_assets()
     expect(page.get_by_text("مكتبة الأصول الفعلية فارغة.",exact=True)).to_be_visible()
     expect(page.locator("body")).not_to_contain_text(MOCK)
@@ -121,6 +145,58 @@ with sync_playwright() as p:
     page.get_by_label("البحث في الأصول").fill(ASSET_NAME)
     expect(page.locator(ASSET_CARD)).to_have_count(1)
     print("PASS denied load, no fallback, successful retry and scoped search")
+    nav("لوحة التحكم")
+    expect_source(52)
+    for label,count in (("سجلات صور","1"),("سجلات فيديو","51"),("إجمالي سجلات الأصول","52"),("حقوق غير معتمدة","52")):
+        expect(page.locator(".metric-box").filter(has_text=label).locator("strong")).to_have_text(count)
+    expect(asset_rights_kpi()).to_have_text("52")
+    require_scope()
+    flags["deny"]=True
+    refresh_on_focus()
+    expect(page.get_by_text(SOURCE_FAILURE,exact=True)).to_be_visible()
+    expect(asset_rights_kpi()).to_have_text("غير متاح")
+    flags["deny"]=False
+    page.get_by_role("button",name=RELOAD_ASSETS).click()
+    expect_source(52)
+    print("PASS dashboard real paginated counts, denied not zero, retry")
+    nav("استوديو تحليل المنتج")
+    expect_source(52)
+    picker=page.locator(".catalog-selector-card select")
+    picker.select_option(one["productId"])
+    expect(page.get_by_text("لا توجد سجلات أصول مرتبطة بهذا المنتج.",exact=True)).to_be_visible()
+    expect(page.locator("body")).not_to_contain_text(ASSET_NAME)
+    picker.select_option(two["productId"])
+    expect(page.get_by_role("region",name=LINKED_SECTION)).to_contain_text(ASSET_NAME)
+    expect(page.get_by_role("region",name=LINKED_SECTION)).to_contain_text("تحتاج مراجعة")
+    expect(page.get_by_role("button",name="تحليل المنتج",exact=True)).to_be_disabled()
+    flags["deny"]=True
+    refresh_on_focus()
+    expect(page.get_by_text(SOURCE_FAILURE,exact=True)).to_be_visible()
+    expect(page.locator("body")).not_to_contain_text(ASSET_NAME)
+    flags["deny"]=False
+    page.get_by_role("button",name=RELOAD_ASSETS).click()
+    expect(page.get_by_role("region",name=LINKED_SECTION)).to_contain_text(ASSET_NAME)
+    require_scope()
+    print("PASS product intelligence exact same-name product ID, denied/retry, no inference or analysis")
+    page.get_by_role("button",name="استخدام المنتج في معالج الحملات").click()
+    expect(page.locator(".product-picker-row select")).to_have_value(two["productId"])
+    page.locator(".step-tabs button").filter(has_text="الأصول المتاحة").click()
+    expect_source(52)
+    expect(page.get_by_role("region",name=LINKED_SECTION)).to_contain_text(ASSET_NAME)
+    expect(page.get_by_text("اختيار الأصول للحملة غير متاح",exact=False)).to_be_visible()
+    expect(page.get_by_role("button",name="إضافة وربط بالمنتج",exact=False)).to_have_count(0)
+    expect(page.locator("input[type=file]")).to_have_count(0)
+    flags["deny"]=True
+    refresh_on_focus()
+    expect(page.get_by_text(SOURCE_FAILURE,exact=True)).to_be_visible()
+    expect(page.locator("body")).not_to_contain_text(ASSET_NAME)
+    flags["deny"]=False
+    page.get_by_role("button",name=RELOAD_ASSETS).click()
+    expect(page.get_by_role("region",name=LINKED_SECTION)).to_contain_text(ASSET_NAME)
+    require_scope()
+    assert len([c for c in calls if c[0]=="POST" and c[1].endswith(ASSET_PATH)])==2,calls
+    assert not external_requests,external_requests
+    print("PASS campaign metadata only, denied/retry, no selection, external fetch or additional write")
     assert not errors, errors
     print("PASS no browser exceptions; real backend requests:",len(calls))
     browser.close()

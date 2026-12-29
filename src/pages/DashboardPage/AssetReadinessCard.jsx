@@ -1,12 +1,12 @@
 import { FolderOpen } from "lucide-react";
 import { CardHeader } from "./components.jsx";
 
-export default function AssetReadinessCard({ assetMetrics = [], onOpenAssets = () => {} }) {
+export default function AssetReadinessCard({ assetMetrics = [], metadataOnly = false, onOpenAssets = () => {} }) {
   return (
     <article className="card small-card">
       <CardHeader
-        title="جاهزية الأصول"
-        description="ما يؤثر على قرار استخدام الأصول."
+        title={metadataOnly ? "سجلات الأصول" : "جاهزية الأصول"}
+        description={metadataOnly ? "بيانات وصفية لا تثبت صلاحية الاستخدام." : "ما يؤثر على قرار استخدام الأصول."}
         icon={FolderOpen}
       />
 
