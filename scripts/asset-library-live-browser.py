@@ -78,12 +78,18 @@ with sync_playwright() as p:
     def expect_source(count):
         expect(page.get_by_text(f"مكتبة الأصول الفعلية: {count} سجل وصفي.",exact=True)).to_be_visible()
 
+    def asset_rights_kpi():
+        return page.locator(".kpi-card").filter(has_text="حقوق أصول غير معتمدة").locator("strong")
+
+    def refresh_on_focus():
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+
     def require_scope():
         expect(page.locator("body")).not_to_contain_text(MOCK)
         expect(page.locator("body")).not_to_contain_text("FOREIGN-ASSET")
     page.goto(ORIGIN)
     expect(page.get_by_text("مكتبة الأصول الفعلية فارغة.",exact=True)).to_be_visible()
-    expect(page.locator(".kpi-card").filter(has_text="حقوق أصول غير معتمدة").locator("strong")).to_have_text("0")
+    expect(asset_rights_kpi()).to_have_text("0")
     require_scope()
     print("PASS dashboard verified empty, not unavailable")
     navigate_assets()
@@ -143,12 +149,12 @@ with sync_playwright() as p:
     expect_source(52)
     for label,count in (("سجلات صور","1"),("سجلات فيديو","51"),("إجمالي سجلات الأصول","52"),("حقوق غير معتمدة","52")):
         expect(page.locator(".metric-box").filter(has_text=label).locator("strong")).to_have_text(count)
-    expect(page.locator(".kpi-card").filter(has_text="حقوق أصول غير معتمدة").locator("strong")).to_have_text("52")
+    expect(asset_rights_kpi()).to_have_text("52")
     require_scope()
     flags["deny"]=True
-    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    refresh_on_focus()
     expect(page.get_by_text(SOURCE_FAILURE,exact=True)).to_be_visible()
-    expect(page.locator(".kpi-card").filter(has_text="حقوق أصول غير معتمدة").locator("strong")).to_have_text("غير متاح")
+    expect(asset_rights_kpi()).to_have_text("غير متاح")
     flags["deny"]=False
     page.get_by_role("button",name=RELOAD_ASSETS).click()
     expect_source(52)
@@ -164,7 +170,7 @@ with sync_playwright() as p:
     expect(page.get_by_role("region",name=LINKED_SECTION)).to_contain_text("تحتاج مراجعة")
     expect(page.get_by_role("button",name="تحليل المنتج",exact=True)).to_be_disabled()
     flags["deny"]=True
-    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    refresh_on_focus()
     expect(page.get_by_text(SOURCE_FAILURE,exact=True)).to_be_visible()
     expect(page.locator("body")).not_to_contain_text(ASSET_NAME)
     flags["deny"]=False
@@ -181,7 +187,7 @@ with sync_playwright() as p:
     expect(page.get_by_role("button",name="إضافة وربط بالمنتج",exact=False)).to_have_count(0)
     expect(page.locator("input[type=file]")).to_have_count(0)
     flags["deny"]=True
-    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    refresh_on_focus()
     expect(page.get_by_text(SOURCE_FAILURE,exact=True)).to_be_visible()
     expect(page.locator("body")).not_to_contain_text(ASSET_NAME)
     flags["deny"]=False

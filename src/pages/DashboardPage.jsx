@@ -58,7 +58,7 @@ export default function DashboardPage({
   const [period, setPeriod] = useState("آخر 7 أيام");
   const [campaignList, setCampaignList] = useState(() => configured ? [] : readCampaigns([]));
   const [campaignMetrics, setCampaignMetrics] = useState(() => configured ? [] : readCampaignMetrics([]));
-  const [demoAssets, setAssets] = useState(() => configured ? [] : readAssetLibrary([]));
+  const [demoAssets, setDemoAssets] = useState(() => configured ? [] : readAssetLibrary([]));
   const assetSource = useAssetMetadataSource(configured);
   const assets = configured ? assetSource.assets : demoAssets;
   const [contentItems, setContentItems] = useState(() => configured ? [] : readCampaignContent([]));
@@ -75,7 +75,7 @@ export default function DashboardPage({
       refreshDashboardSummary(nextCampaigns, nextMetrics);
       setCampaignList(nextCampaigns);
       setCampaignMetrics(nextMetrics);
-      setAssets(readAssetLibrary([]));
+      setDemoAssets(readAssetLibrary([]));
       setContentItems(readCampaignContent([]));
       setLatestStrategicPlan(readLatestStoreStrategicPlan(null));
     };

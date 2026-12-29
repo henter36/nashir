@@ -188,7 +188,7 @@ function ScoreBar({ label, value }) {
 export default function ProductIntelligencePage({ onNavigate }) {
   const catalog = useProductCatalogSource();
   const { configured, products } = catalog;
-  const [demoAssets, setAssets] = useState(() => configured ? [] : readAssetLibrary([]));
+  const [demoAssets, setDemoAssets] = useState(() => configured ? [] : readAssetLibrary([]));
   const assetSource = useAssetMetadataSource(configured);
   const [selectedProductKey, setSelectedProductKey] = useState("");
   const [inputMode, setInputMode] = useState("image");
@@ -240,7 +240,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
   useEffect(() => {
     if (configured) return;
     const refresh = () => {
-      setAssets(readAssetLibrary([]));
+      setDemoAssets(readAssetLibrary([]));
     };
 
     window.addEventListener("focus", refresh);
