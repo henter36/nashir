@@ -15,6 +15,9 @@ import {
 } from "../utils/productCatalogStore.js";
 import { useProductCatalogSource } from "../utils/useProductCatalogSource.js";
 import ProductCatalogSourceNotice from "../components/ui/ProductCatalogSourceNotice.jsx";
+import { useAssetMetadataSource } from "../utils/useAssetMetadataSource.js";
+import AssetMetadataSourceNotice from "../components/ui/AssetMetadataSourceNotice.jsx";
+import LinkedAssetMetadata from "../components/ui/LinkedAssetMetadata.jsx";
 import ProductCatalogPage from "./ProductCatalogPage.jsx";
 
 import {
@@ -108,6 +111,7 @@ export default function CampaignWizardPage({
 } = {}) {
   const catalog = useProductCatalogSource(initialProducts);
   const { configured, products } = catalog;
+  const assetSource = useAssetMetadataSource(configured);
   const [step, setStep] = useState(1);
   const [starterNotice, setStarterNotice] = useState("");
   const [showStarterPanel, setShowStarterPanel] = useState(true);
@@ -243,6 +247,7 @@ export default function CampaignWizardPage({
   const selectedHasImage = selectedAssets.some((asset) => asset.type === "image");
   const selectedHasVideo = selectedAssets.some((asset) => asset.type === "video");
   const storePlanSuggestions = useMemo(() => {
+    if (configured) return { product: selectedProduct?.name || "غير محدد", channel: "غير متاح", contentType: "غير متاح", cta: cta || "غير محدد", assetGap: "سجلات الأصول لا تثبت جاهزيتها للاستخدام؛ مراجعة الحقوق غير متصلة بعد.", hasSavedPlan: false };
     const planJson = latestStrategicPlan?.planJson || {};
     const planPriorityProducts = Array.isArray(planJson.priorityProducts) ? planJson.priorityProducts : [];
     const planMessaging = Array.isArray(planJson.messaging) ? planJson.messaging : [];
@@ -285,7 +290,7 @@ export default function CampaignWizardPage({
       assetGap: planProductMatch?.gap && planProductMatch.gap !== "لا يوجد نقص واضح" ? planProductMatch.gap : assetGap,
       hasSavedPlan: Boolean(latestStrategicPlan),
     };
-  }, [availableAssets, channels, cta, latestStrategicPlan, selectedProduct]);
+  }, [availableAssets, channels, configured, cta, latestStrategicPlan, selectedProduct]);
 
   const readiness = useMemo(() => {
     const checks = [
@@ -394,6 +399,7 @@ export default function CampaignWizardPage({
   };
 
   const toggleAssetSelection = (asset) => {
+    if (configured) return;
     setSelectedAssetKeys((prev) => toggleValue(prev, asset.id));
   };
 
@@ -620,7 +626,7 @@ export default function CampaignWizardPage({
         status="معتمد"
       />
 
-      <ProductCatalogSourceNotice source={catalog} note="اختيار وإضافة المنتجات من الكتالوج الفعلي. الحملة والأصول والاستراتيجية والتوليد لا تزال غير متصلة؛ لا يُحفظ كيان حملة تجريبي بمنتج فعلي." />
+      <ProductCatalogSourceNotice source={catalog} note="اختيار وإضافة المنتجات من الكتالوج الفعلي. سجلات الأصول للقراءة فقط؛ الحملة والاستراتيجية والتوليد لا تزال غير متصلة." />
       <section className="screen-guidance-card">
         <div><span>هدف الشاشة</span><strong>تحويل خطة المتجر والمنتج المختار إلى حملة قابلة للمراجعة.</strong></div>
         <div><span>المدخلات</span><strong>المنتج، الهدف، القناة، الأصول، العرض، الاقتراحات الاستراتيجية والاجتماعية.</strong></div>
@@ -883,9 +889,17 @@ export default function CampaignWizardPage({
               <SectionHeader
                 icon={UploadCloud}
                 title="الخطوة 2: الأصول المتاحة"
-                description="المخرجات يجب أن تُبنى على ما هو متاح فعليًا من صور وفيديو وهوية."
+                description={configured ? "عرض سجلات الأصول المرتبطة بالمنتج دون استخدامها." : "المخرجات يجب أن تُبنى على ما هو متاح فعليًا من صور وفيديو وهوية."}
               />
 
+              {configured ? (
+                <>
+                  <AssetMetadataSourceNotice source={assetSource} />
+                  <LinkedAssetMetadata source={assetSource} productId={selectedProduct?.productId} />
+                  <Notice tone="amber">اختيار الأصول للحملة غير متاح حتى ربط مراجعة الحقوق واعتماد الاستخدام. أضف السجلات من مكتبة الأصول.</Notice>
+                </>
+              ) : (
+              <>
               <Notice tone="neutral">
                 اختر الأصول التي ستُستخدم في هذه الحملة. الأصول المرتبطة بالمنتج تظهر أولًا.
                 معالج الحملة يختار من الأصول المتاحة ولا يصبح مالكًا للكتالوج.
@@ -966,6 +980,8 @@ export default function CampaignWizardPage({
               </div>
 
               {assetNotice ? <Notice tone="amber">{assetNotice}</Notice> : null}
+              </>
+              )}
             </Card>
           )}
 

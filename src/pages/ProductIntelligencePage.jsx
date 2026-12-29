@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 import { useProductCatalogSource } from "../utils/useProductCatalogSource.js";
 import ProductCatalogSourceNotice from "../components/ui/ProductCatalogSourceNotice.jsx";
+import { useAssetMetadataSource } from "../utils/useAssetMetadataSource.js";
+import { assetCountLabel, linkedMetadata } from "../utils/assetMetadataReadModel.js";
+import AssetMetadataSourceNotice from "../components/ui/AssetMetadataSourceNotice.jsx";
+import LinkedAssetMetadata from "../components/ui/LinkedAssetMetadata.jsx";
 import { readAssetLibrary } from "../utils/assetLibraryStore.js";
 import "./ProductIntelligencePage.css";
 
@@ -184,16 +188,19 @@ function ScoreBar({ label, value }) {
 export default function ProductIntelligencePage({ onNavigate }) {
   const catalog = useProductCatalogSource();
   const { configured, products } = catalog;
-  const [assets, setAssets] = useState(() => configured ? [] : readAssetLibrary([]));
+  const [demoAssets, setAssets] = useState(() => configured ? [] : readAssetLibrary([]));
+  const assetSource = useAssetMetadataSource(configured);
   const [selectedProductKey, setSelectedProductKey] = useState("");
   const [inputMode, setInputMode] = useState("image");
   const [hasAnalysis, setHasAnalysis] = useState(false);
   const [notice, setNotice] = useState("");
 
   const selectedProduct = products.find((product) => product.id === selectedProductKey) || (!selectedProductKey ? products[0] : null) || null;
-  const linkedAssets = selectedProduct
-    ? assets.filter((asset) => asset.linkedName === selectedProduct.name || asset["linkedProduct" + "Id"] === selectedProduct.id)
-    : [];
+  const linkedAssets = configured
+    ? linkedMetadata(assetSource.assets, selectedProduct?.productId)
+    : demoAssets.filter((asset) => selectedProduct && (asset.linkedName === selectedProduct.name || asset["linkedProduct" + "Id"] === selectedProduct.id));
+  let linkedCountLabel = linkedAssets.length ? `${linkedAssets.length} أصل` : "لا توجد أصول مرتبطة";
+  if (configured) linkedCountLabel = assetCountLabel(assetSource.status, linkedAssets.length);
   const selectedProductSummary = selectedProduct
     ? [
         ["اسم المنتج", selectedProduct.name || "غير محدد"],
@@ -202,7 +209,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
         ["وصف مختصر", selectedProduct.description || "غير محدد"],
         ["حالة الصورة", selectedProduct.imageUrl ? "صورة متاحة" : "تحتاج صورة"],
         ["حالة الفيديو", selectedProduct.videoUrl ? "فيديو متاح" : "اختياري أو غير متاح"],
-        ["الأصول المرتبطة", linkedAssets.length ? `${linkedAssets.length} أصل` : "لا توجد أصول مرتبطة"],
+        ["الأصول المرتبطة", linkedCountLabel],
       ]
     : [];
   const emptyProductUnderstanding = configured ? [] : demoProductUnderstanding;
@@ -222,7 +229,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
         ["بيانات المنتج كافية", Boolean(selectedProduct.name && selectedProduct.category && selectedProduct.description), "الاسم والتصنيف والوصف تساعد التحليل."],
         ["الصورة متاحة", Boolean(selectedProduct.imageUrl), "الصورة تحسن فهم المنتج بصريًا."],
         ["الفيديو متاح", Boolean(selectedProduct.videoUrl), "الفيديو اختياري في هذا النموذج."],
-        ["الأصول المرتبطة موجودة", linkedAssets.length > 0, "يمكن إضافة الأصول من مكتبة الأصول."],
+        ["الأصول المرتبطة موجودة", !configured && linkedAssets.length > 0, configured ? "السجلات الوصفية لا تثبت قابلية الاستخدام." : "يمكن إضافة الأصول من مكتبة الأصول."],
         ["مسار تحليل المنتج موجود", true, "مسار واجهي فقط داخل تشغيلات النظام."],
         ["مطالبة تحليل المنتج معتمدة", false, "تحتاج مراجعة حوكمة قبل التنفيذ الحقيقي."],
         ["حد التكلفة مضبوط", true, "مؤشر واجهي فقط ضمن مراقبة التكلفة."],
@@ -277,6 +284,7 @@ export default function ProductIntelligencePage({ onNavigate }) {
       </section>
 
       <ProductCatalogSourceNotice source={catalog} note="تُعرض بيانات المنتجات الفعلية، ولا يتم تشغيل التحليل أو استخدام نتائج تجريبية على أنها نتائج حقيقية." />
+      <AssetMetadataSourceNotice source={assetSource} />
       {configured && selectedProduct && <button type="button" className="primary-action" onClick={() => handlePrototypeNavigate("campaigns", { campaignOrigin: "product-intelligence", productId: selectedProduct.id })}>استخدام المنتج في معالج الحملات</button>}
       <section className="progress-strip" aria-label="مسار تحليل المنتج">
         {["إدخال", "فهم", "قرار", "إنتاج", "ربط بالحملة"].map((stage, index) => (
@@ -327,6 +335,8 @@ export default function ProductIntelligencePage({ onNavigate }) {
             ))}
           </div>
         ) : null}
+
+        {configured && selectedProduct && <LinkedAssetMetadata source={assetSource} productId={selectedProduct.productId} />}
 
         <div className="input-modes">
           <button type="button" className={inputMode === "image" ? "selected" : ""} onClick={() => setInputMode("image")}>

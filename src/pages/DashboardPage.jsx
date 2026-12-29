@@ -19,6 +19,9 @@ import {
 import { readLatestStoreStrategicPlan } from "../utils/storeStrategicPlanStore.js";
 import { useProductCatalogSource } from "../utils/useProductCatalogSource.js";
 import ProductCatalogSourceNotice from "../components/ui/ProductCatalogSourceNotice.jsx";
+import { useAssetMetadataSource } from "../utils/useAssetMetadataSource.js";
+import { assetCountLabel, summarizeMetadata } from "../utils/assetMetadataReadModel.js";
+import AssetMetadataSourceNotice from "../components/ui/AssetMetadataSourceNotice.jsx";
 import { readAssetLibrary } from "../utils/assetLibraryStore.js";
 import { readCampaignContent } from "../utils/campaignContentStore.js";
 
@@ -55,7 +58,9 @@ export default function DashboardPage({
   const [period, setPeriod] = useState("آخر 7 أيام");
   const [campaignList, setCampaignList] = useState(() => configured ? [] : readCampaigns([]));
   const [campaignMetrics, setCampaignMetrics] = useState(() => configured ? [] : readCampaignMetrics([]));
-  const [assets, setAssets] = useState(() => configured ? [] : readAssetLibrary([]));
+  const [demoAssets, setAssets] = useState(() => configured ? [] : readAssetLibrary([]));
+  const assetSource = useAssetMetadataSource(configured);
+  const assets = configured ? assetSource.assets : demoAssets;
   const [contentItems, setContentItems] = useState(() => configured ? [] : readCampaignContent([]));
   const [latestStrategicPlan, setLatestStrategicPlan] = useState(() =>
     configured ? null : readLatestStoreStrategicPlan(null)
@@ -130,7 +135,11 @@ export default function DashboardPage({
   const needsReviewContent = contentItems.filter((item) =>
     ["needs_review", "review", "ready"].includes(item.status) || item.approval === "needs_review"
   ).length;
-  const unconfirmedAssets = assets.filter((asset) => asset.rightsStatus !== "allowed").length;
+  const liveSummary = summarizeMetadata(assets);
+  const unconfirmedAssets = configured ? liveSummary.unconfirmed : assets.filter((asset) => asset.rightsStatus !== "allowed").length;
+  const assetCount = (count) => assetCountLabel(assetSource.status, count);
+  const assetUnknown = configured && assetSource.status !== "ready";
+  const assetGapMessage = assetUnknown ? "لم يتم التحقق من مكتبة الأصول بعد." : "لا توجد أصول محفوظة بعد.";
   const readyAssets = assets.filter((asset) => asset.status === "ready").length;
   const videoAssets = assets.filter((asset) => asset.type === "video").length;
   const imageAssets = assets.filter((asset) => asset.type === "image").length;
@@ -142,7 +151,12 @@ export default function DashboardPage({
     [summary.avgReadiness, avgProductReadiness, planReadiness].filter((value) => Number.isFinite(value) && value > 0)
       .reduce((sum, value, _index, list) => sum + value / list.length, 0)
   );
-  const assetMetrics = [
+  const assetMetrics = configured ? [
+    ["سجلات صور", assetCount(liveSummary.images), "amber"],
+    ["حقوق غير معتمدة", assetCount(liveSummary.unconfirmed), "amber"],
+    ["سجلات فيديو", assetCount(liveSummary.videos), "amber"],
+    ["إجمالي سجلات الأصول", assetCount(liveSummary.total), "amber"],
+  ] : [
     ["صور محفوظة", products.length || assets.length ? String(imageAssets) : "لا توجد أصول محفوظة بعد", imageAssets ? "green" : "amber"],
     ["حقوق غير مؤكدة", assets.length ? String(unconfirmedAssets) : "لا توجد أصول محفوظة بعد", unconfirmedAssets ? "amber" : "green"],
     ["فيديوهات محفوظة", assets.length ? String(videoAssets) : "لا توجد أصول محفوظة بعد", videoAssets ? "green" : "amber"],
@@ -155,8 +169,10 @@ export default function DashboardPage({
     !latestStrategicPlan ? "لا توجد خطة استراتيجية محفوظة بعد." : "",
     !campaignList.length ? "لا توجد حملات محفوظة بعد." : "",
     !products.length ? emptyCatalogMessage : "",
-    !assets.length ? "لا توجد أصول محفوظة بعد." : "",
+    !assets.length ? assetGapMessage : "",
   ].filter(Boolean);
+  let assetPriorityTitle = assets.length ? "راجع الأصول غير المؤكدة" : "استكمل مكتبة الأصول";
+  if (assetUnknown) assetPriorityTitle = "تحقق من مصدر الأصول";
   const priorities = [
     {
       title: latestStrategicPlan ? "راجع الخطة والحملة التالية" : "استكمل خطة المتجر",
@@ -169,13 +185,13 @@ export default function DashboardPage({
       onClick: onOpenStoreSetup,
     },
     {
-      title: assets.length ? "راجع الأصول غير المؤكدة" : "استكمل مكتبة الأصول",
+      title: assetPriorityTitle,
       body: assets.length
-        ? `${unconfirmedAssets} أصل يحتاج مراجعة حقوق قبل استخدامه في الحملات.`
-        : "لا توجد أصول محفوظة بعد.",
+        ? `${unconfirmedAssets} سجل بحقوق غير معتمدة؛ تحقق من صلاحية الاستخدام قبل الحملة.`
+        : assetGapMessage,
       action: "فتح مكتبة الأصول",
       icon: FolderOpen,
-      tone: unconfirmedAssets || !assets.length ? "amber" : "green",
+      tone: configured || unconfirmedAssets || !assets.length ? "amber" : "green",
       onClick: onOpenAssets,
     },
     {
@@ -221,9 +237,9 @@ export default function DashboardPage({
       icon: AlertTriangle,
     },
     {
-      title: "أصول غير مؤكدة",
-      value: configured ? "غير متصل" : String(unconfirmedAssets),
-      subtitle: assets.length ? "حقوق استخدام تحتاج مراجعة" : "لا توجد أصول محفوظة بعد",
+      title: configured ? "حقوق أصول غير معتمدة" : "أصول غير مؤكدة",
+      value: configured ? assetCount(unconfirmedAssets) : String(unconfirmedAssets),
+      subtitle: assets.length ? "حقوق استخدام غير معتمدة" : assetGapMessage,
       tone: "blue",
       icon: FolderOpen,
     },
@@ -282,7 +298,8 @@ export default function DashboardPage({
       <style>{styles}</style>
 
       <DashboardHero period={period} onPeriodChange={setPeriod} onCreateCampaign={onCreateCampaign} />
-      <ProductCatalogSourceNotice source={catalog} note="المنتجات فقط مرتبطة بالخادم. بقية مؤشرات اللوحة غير متصلة بعد ولا تمثل نتائج فعلية." />
+      <ProductCatalogSourceNotice source={catalog} note="المنتجات وسجلات الأصول مرتبطة بالخادم. مؤشرات الحملات والمحتوى والنشر والاستراتيجية غير متصلة بعد." />
+      <AssetMetadataSourceNotice source={assetSource} />
       <GuidanceCard />
       <KpiGrid kpis={dashboardKpis} period={period} />
       <StrategicSummaryCard strategicSummary={strategicSummary} latestStrategicPlan={latestStrategicPlan} />
@@ -295,7 +312,7 @@ export default function DashboardPage({
 
       <SectionTitle title="المحتوى والنشر" description="جاهزية الأصول والقنوات قبل الانتقال إلى النشر والتحليلات." />
       <section className="bottom-row">
-        <AssetReadinessCard assetMetrics={assetMetrics} onOpenAssets={onOpenAssets} />
+        <AssetReadinessCard assetMetrics={assetMetrics} metadataOnly={configured} onOpenAssets={onOpenAssets} />
         <PublishingCard
           channelSetSize={channelSet.size}
           campaignListLength={campaignList.length}
@@ -318,6 +335,7 @@ export default function DashboardPage({
           productCatalogStatus={configured ? catalog.status : undefined}
           campaignList={campaignList}
           assets={assets}
+          assetSourceStatus={configured ? assetSource.status : undefined}
           unconfirmedAssets={unconfirmedAssets}
           onOpenStoreSetup={onOpenStoreSetup}
           onOpenDataSources={onOpenDataSources}

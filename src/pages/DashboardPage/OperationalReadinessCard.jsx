@@ -1,5 +1,6 @@
 import { Store } from "lucide-react";
 import { CardHeader, InfoRow } from "./components.jsx";
+import { assetCountLabel } from "../../utils/assetMetadataReadModel.js";
 import { formatPlanStatus } from "./helpers.js";
 
 function formatCatalogStatus(status, count) {
@@ -20,10 +21,16 @@ export default function OperationalReadinessCard({
   productCatalogStatus,
   campaignList = [],
   assets = [],
+  assetSourceStatus,
   unconfirmedAssets = 0,
   onOpenStoreSetup = () => {},
   onOpenDataSources = () => {},
 }) {
+  let assetStatus = assets.length ? `${unconfirmedAssets} تحتاج مراجعة` : "لا توجد أصول محفوظة بعد";
+  if (assetSourceStatus) {
+    assetStatus = assetCountLabel(assetSourceStatus, assets.length);
+    if (assetSourceStatus === "ready") assetStatus += " سجل وصفي";
+  }
   const readinessItems = [
     [
       "الخطة الاستراتيجية",
@@ -42,8 +49,8 @@ export default function OperationalReadinessCard({
     ],
     [
       "الأصول",
-      assets.length ? `${unconfirmedAssets} تحتاج مراجعة` : "لا توجد أصول محفوظة بعد",
-      assets.length && !unconfirmedAssets ? "green" : "amber",
+      assetStatus,
+      !assetSourceStatus && assets.length && !unconfirmedAssets ? "green" : "amber",
     ],
   ];
 
