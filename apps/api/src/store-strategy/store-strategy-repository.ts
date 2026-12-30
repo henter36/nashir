@@ -1,4 +1,3 @@
-import { summarizeAssetMetadata } from "../assets/asset-evidence.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   AuditRepository,
@@ -7,11 +6,11 @@ import {
 } from "../audit/audit-repository.js";
 import { IdempotencyRepository } from "../idempotency/idempotency-repository.js";
 import { StoreProfileRepository } from "../store-profile/store-profile-repository.js";
+import { captureStrategyInventory } from "./store-strategy-inventory.js";
 import {
   constructDraft,
   type DraftEvidence,
-  type DraftResponse,
-  type ProductEvidence
+  type DraftResponse
 } from "./store-strategy-draft.js";
 import {
   parseStoreStrategicPlanInput,
@@ -93,27 +92,6 @@ function draftProjection(row: DraftRow): DraftResponse {
       selfApproved: null
     }
   };
-}
-
-async function summarizeProducts(
-  db: PgQueryable,
-  workspaceId: string
-): Promise<ProductEvidence> {
-  const result = await db.query<ProductEvidence>(
-    `
-    SELECT count(*)::int AS total,
-      count(*) FILTER (WHERE status = 'active')::int AS active,
-      count(*) FILTER (WHERE status = 'active' AND nullif(btrim(description), '') IS NOT NULL)::int AS "activeWithDescription",
-      count(*) FILTER (WHERE status = 'active' AND (
-        nullif(btrim(image_url), '') IS NOT NULL OR nullif(btrim(video_url), '') IS NOT NULL
-      ))::int AS "activeWithMediaReference",
-      count(DISTINCT nullif(btrim(category), '')) FILTER (WHERE status = 'active')::int AS "activeCategories",
-      max(updated_at)::text AS "latestUpdate"
-    FROM products WHERE workspace_id = $1
-  `,
-    [workspaceId]
-  );
-  return result.rows[0];
 }
 
 type DraftResult =
@@ -242,16 +220,14 @@ export class StoreStrategicPlanRepository {
       "SELECT COALESCE(max(version), 0) + 1 AS version FROM store_strategic_plans WHERE workspace_id = $1 AND store_id = $2",
       [params.workspaceId, store.id]
     );
-    const products = await summarizeProducts(db, params.workspaceId);
-    const assets = await summarizeAssetMetadata(db, params.workspaceId);
+    const inventory = await captureStrategyInventory(db, params.workspaceId);
     const { response, evidence } = constructDraft({
       planId: randomUUID(),
       version: versions.rows[0].version,
       actorId: params.actorId,
       profile,
       profileRevision: store.revision,
-      products,
-      assets,
+      ...inventory,
       datedInputs,
       recordedAt: new Date().toISOString()
     });

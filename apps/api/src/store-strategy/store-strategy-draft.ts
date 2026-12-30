@@ -2,6 +2,7 @@ import type { components } from "../../../../src/generated/creator-studio-openap
 import type { AssetEvidence } from "../assets/asset-evidence.js";
 import type { StoreProfile } from "../store-profile/store-profile-repository.js";
 import type { StoreStrategicPlanInput } from "./store-strategy-input.js";
+import type { InventoryRevisions } from "./store-strategy-inventory.js";
 
 type Schemas = components["schemas"];
 export type DraftResponse = Schemas["StoreStrategicPlanDraftResponse"];
@@ -33,6 +34,8 @@ export interface DraftEvidence {
   };
   productSummary: ProductEvidence;
   assetSummary?: AssetEvidence;
+  // Optional only for historical versions captured before the revision proof.
+  inventoryRevisions?: InventoryRevisions;
 }
 
 const policyKeys = [
@@ -105,10 +108,18 @@ export function constructDraft(params: {
   profileRevision: string;
   products: ProductEvidence;
   assets: AssetEvidence;
+  inventoryRevisions: InventoryRevisions;
   datedInputs: StoreStrategicPlanInput;
   recordedAt: string;
 }): { response: DraftResponse; evidence: DraftEvidence } {
-  const { profile, products, assets, datedInputs, recordedAt } = params;
+  const {
+    profile,
+    products,
+    assets,
+    inventoryRevisions,
+    datedInputs,
+    recordedAt
+  } = params;
   const profileGaps = missingProfileInputs(profile);
   // The scoped SQL aggregate is a complete inventory, even when empty.
   // Availability is not asset-use eligibility: metadata never proves rights.
@@ -178,7 +189,8 @@ export function constructDraft(params: {
       declaredMarketingChannels
     },
     productSummary: products,
-    assetSummary: assets
+    assetSummary: assets,
+    inventoryRevisions
   };
   const response: DraftResponse = {
     projection: "review",
