@@ -43,8 +43,7 @@ function validCapturedProfile(
 ): boolean {
   const profile = evidence.profileSnapshot;
   return Boolean(
-    profile &&
-    profile.id === storeId &&
+    profile?.id === storeId &&
     typeof profile.revision === "string" &&
     profile.revision.trim() &&
     Array.isArray(profile.missingRequiredInputs) &&
@@ -112,7 +111,7 @@ export async function evaluateReviewApplicability(
   if (!current) return "unverified";
   if (current.revision !== evidence.profileSnapshot.revision) return "stale";
   const profile = await new StoreProfileRepository(db).get(workspaceId, db);
-  if (!profile || profile.id !== storeId || profile.workspaceId !== workspaceId)
+  if (profile?.id !== storeId || profile.workspaceId !== workspaceId)
     return "unverified";
   if (
     missingProfileInputs(profile).length !== 0 ||
