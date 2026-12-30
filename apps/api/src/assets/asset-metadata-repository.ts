@@ -9,8 +9,12 @@ import {
 import { IdempotencyRepository } from "../idempotency/idempotency-repository.js";
 import type { JsonValue } from "../idempotency/idempotency-types.js";
 import {
+  MAX_ASSET_VERSION,
   parseAssetCreateInput,
-  type AssetMetadataInput
+  parseAssetUpdateInput,
+  validAssetVersion,
+  type AssetMetadataInput,
+  type AssetMetadataUpdateInput
 } from "./asset-metadata-input.js";
 
 type Asset = components["schemas"]["Asset"];
@@ -77,7 +81,41 @@ type CreateParams = {
 type CreateResult =
   | { outcome: "created"; asset: AssetResponse }
   | { outcome: "invalid_input" | "not_found" | "conflict" };
+type UpdateParams = {
+  workspaceId: string;
+  actorId: string;
+  assetId: string;
+  expectedVersion: number;
+  body: unknown;
+  correlationId?: string;
+};
+type UpdateResult =
+  | { outcome: "updated"; asset: AssetResponse }
+  | { outcome: "invalid_input" | "not_found" | "conflict" };
 class MissingProductError extends Error {}
+
+async function canonicalProductName(
+  db: PgQueryable,
+  workspaceId: string,
+  productId: string
+): Promise<string> {
+  const product = await db.query<{ name: string }>(
+    "SELECT name FROM products WHERE workspace_id = $1 AND product_id = $2 FOR KEY SHARE",
+    [workspaceId, productId]
+  );
+  if (!product.rows[0]) throw new MissingProductError();
+  return product.rows[0].name;
+}
+
+function assetAuditState(asset: Asset) {
+  return {
+    assetId: asset.assetId,
+    version: asset.version,
+    status: asset.status,
+    rightsStatus: asset.rightsStatus,
+    linkedProductId: asset.linkedProductId ?? null
+  };
+}
 
 const timestamp = z
   .string()
@@ -199,15 +237,13 @@ export class AssetMetadataRepository {
     params: CreateParams,
     input: AssetMetadataInput
   ): Promise<AssetResponse> {
-    let linkedName: string | null = null;
-    if (input.linkedProductId) {
-      const product = await db.query<{ name: string }>(
-        "SELECT name FROM products WHERE workspace_id = $1 AND product_id = $2 FOR KEY SHARE",
-        [params.workspaceId, input.linkedProductId]
-      );
-      if (!product.rows[0]) throw new MissingProductError();
-      linkedName = product.rows[0].name;
-    }
+    const linkedName = input.linkedProductId
+      ? await canonicalProductName(
+          db,
+          params.workspaceId,
+          input.linkedProductId
+        )
+      : null;
     const result = await db.query<AssetRow>(
       `INSERT INTO assets (id,workspace_id,product_id,linked_name_snapshot,name,type,url,preview_url,rights_status,usage_rights,source,quality,status)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
@@ -236,17 +272,105 @@ export class AssetMetadataRepository {
         resourceType: "asset",
         resourceId: data.assetId,
         correlationId: params.correlationId,
-        afterState: {
-          assetId: data.assetId,
-          status: data.status,
-          rightsStatus: data.rightsStatus,
-          version: data.version,
-          linkedProductId: data.linkedProductId ?? null
-        }
+        afterState: assetAuditState(data)
       },
       db
     );
     return { data, warnings: warnings() };
+  }
+
+  // Caller must enforce current scoped membership and the asset manage
+  // permission before any mutation. Version check, edit and audit are atomic.
+  async updateMetadata(params: UpdateParams): Promise<UpdateResult> {
+    const input = parseAssetUpdateInput(params.body);
+    if (
+      !input ||
+      !validAssetVersion(params.expectedVersion) ||
+      [params.workspaceId, params.actorId, params.assetId].some(
+        (value) => !value.trim() || value.includes("\u0000")
+      )
+    ) {
+      return { outcome: "invalid_input" };
+    }
+    try {
+      return await this.audit.withTransaction(
+        async (db): Promise<UpdateResult> => {
+          const selected = await db.query<AssetRow>(
+            "SELECT * FROM assets WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
+            [params.workspaceId, params.assetId]
+          );
+          const current = selected.rows[0];
+          if (!current) return { outcome: "not_found" };
+          if (
+            current.version !== params.expectedVersion ||
+            current.version === MAX_ASSET_VERSION
+          )
+            return { outcome: "conflict" };
+          const data = await this.persistUpdate(db, params, current, input);
+          await this.audit.createAuditEvent(
+            {
+              workspaceId: params.workspaceId,
+              actorId: params.actorId,
+              action: "asset.metadata_updated",
+              resourceType: "asset",
+              resourceId: data.assetId,
+              correlationId: params.correlationId,
+              beforeState: assetAuditState(project(current)),
+              afterState: {
+                ...assetAuditState(data),
+                updatedFields: Object.keys(input)
+              }
+            },
+            db
+          );
+          return { outcome: "updated", asset: { data, warnings: warnings() } };
+        }
+      );
+    } catch (error) {
+      if (error instanceof MissingProductError) return { outcome: "not_found" };
+      throw error;
+    }
+  }
+
+  private async persistUpdate(
+    db: PgQueryable,
+    params: UpdateParams,
+    current: AssetRow,
+    input: AssetMetadataUpdateInput
+  ): Promise<Asset> {
+    const productId = input.linkedProductId ?? current.product_id;
+    const linkedName = input.linkedProductId
+      ? await canonicalProductName(
+          db,
+          params.workspaceId,
+          input.linkedProductId
+        )
+      : current.linked_name_snapshot;
+    const result = await db.query<AssetRow>(
+      `UPDATE assets SET name=$1,type=$2,product_id=$3,linked_name_snapshot=$4,
+        url=$5,preview_url=$6,rights_status=$7,usage_rights=$8,source=$9,quality=$10,
+        status=$11,version=version+1
+       WHERE workspace_id=$12 AND id=$13 AND version=$14 RETURNING *`,
+      [
+        input.name ?? current.name,
+        input.type ?? current.type,
+        productId,
+        linkedName,
+        input.url ?? current.url,
+        input.previewUrl ?? current.preview_url,
+        input.rightsStatus ?? current.rights_status,
+        input.usageRights ?? current.usage_rights,
+        input.source ?? current.source,
+        input.quality ?? current.quality,
+        input.status ?? current.status,
+        params.workspaceId,
+        params.assetId,
+        params.expectedVersion
+      ]
+    );
+    if (!result.rows[0])
+      throw new Error("Locked asset update did not complete");
+    return project(result.rows[0]);
   }
 
   async getAsset(
