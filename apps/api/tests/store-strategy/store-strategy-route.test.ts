@@ -12,6 +12,7 @@ import {
   vi
 } from "vitest";
 import { buildApp } from "../../src/app.js";
+import type { WorkspaceRole } from "../../src/workspace-context-guard.js";
 import {
   createLocalE2eAuthGuardHook,
   createLocalE2eWorkspaceMembershipResolver
@@ -120,14 +121,28 @@ describeDb("local strategy routes with real PostgreSQL", () => {
   let pool: pg.Pool;
   let app: FastifyInstance;
   let closeRuntime: (() => Promise<void>) | undefined;
+  // Server-controlled test membership authority; never derives role from HTTP.
+  const roles = new Map<string, WorkspaceRole>();
+  const localMembership = createLocalE2eWorkspaceMembershipResolver();
 
   beforeAll(async () => {
-    const fixture = await createLocalE2eTestApp("store strategy routes");
+    const fixture = await createLocalE2eTestApp(
+      "store strategy routes",
+      async (identity) => {
+        const membership = await localMembership(identity);
+        if (membership.outcome !== "member") return membership;
+        return {
+          outcome: "member",
+          role: roles.get(identity.workspaceId + ":" + identity.actorId)
+        };
+      }
+    );
     pool = fixture.pool;
     app = fixture.app;
     closeRuntime = fixture.close;
   });
   afterEach(async () => {
+    roles.clear();
     await pool.query(
       "TRUNCATE assets, store_strategic_plans, store_profiles, products, audit_events, idempotency_records"
     );
@@ -218,6 +233,48 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     });
   }
 
+  function approve(
+    planId: string,
+    version: number,
+    overrides: Partial<InjectOptions> = {}
+  ) {
+    return request({
+      method: "POST",
+      url: A + "/" + planId + "/approve",
+      payload: { version },
+      ...overrides,
+      headers: {
+        "x-nashir-local-actor-id": "strategy-reviewer",
+        "x-nashir-granted-permissions": `${READ},${APPROVE}`,
+        "idempotency-key": "strategy-approve-0001",
+        ...overrides.headers
+      }
+    });
+  }
+
+  async function readyPlan() {
+    await seed();
+    await completeProfile();
+    const draft = await create();
+    expect(draft.status).toBe(201);
+    const { planId, version } = draft.body.data;
+    const submitted = await submit(planId, version);
+    expect(submitted.status).toBe(200);
+    return { draft, submitted, planId, version };
+  }
+
+  function approvedRead(
+    planId?: string,
+    overrides: Partial<InjectOptions> = {}
+  ) {
+    return request({
+      method: "GET",
+      url: A + "/" + (planId ?? "latest"),
+      ...overrides,
+      headers: { "x-nashir-granted-permissions": READ, ...overrides.headers }
+    });
+  }
+
   async function counts() {
     return (
       await pool.query(
@@ -226,7 +283,7 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     ).rows[0];
   }
 
-  it("registers draft and exact review routes but no approval or HEAD route", async () => {
+  it("registers draft, exact review and approval routes but no HEAD route", async () => {
     const path = "/workspaces/:workspaceId/store-strategic-plans";
     expect(app.hasRoute({ method: "POST", url: path })).toBe(true);
     expect(app.hasRoute({ method: "GET", url: path + "/latest" })).toBe(true);
@@ -235,13 +292,16 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     for (const action of ["review", "approve"]) {
       expect(
         app.hasRoute({ method: "POST", url: path + "/:planId/" + action })
-      ).toBe(action === "review");
+      ).toBe(true);
       expect(
         (
           await app.inject({
             method: "POST",
             url: A + "/unknown/" + action,
-            headers,
+            headers: {
+              ...headers,
+              "x-nashir-granted-permissions": `${READ},${MANAGE},${APPROVE}`
+            },
             payload: { version: 1 }
           })
         ).statusCode
@@ -909,7 +969,7 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     }
   );
 
-  it("rejects late-committed catalog edits even when both old aggregate summaries are identical", async () => {
+  it("rejects submission and approval after late-committed catalog edits even when aggregate summaries are identical", async () => {
     await seed();
     await completeProfile();
     await pool.query(
@@ -926,6 +986,17 @@ describeDb("local strategy routes with real PostgreSQL", () => {
         "INSERT INTO assets (id,workspace_id,name,type,usage_rights,status,url) VALUES ('later-asset','workspace-a','Later','image','owned','active','https://example.invalid/later')"
       );
       const draft = (await create()).body;
+      const reviewDraft = (
+        await create({
+          headers: { "idempotency-key": "strategy-race-review-draft" }
+        })
+      ).body;
+      const review = await submit(
+        reviewDraft.data.planId,
+        reviewDraft.data.version,
+        { headers: { "idempotency-key": "strategy-race-review-submit" } }
+      );
+      expect(review.status).toBe(200);
       const before = await captureStrategyInventory(pool, "workspace-a");
       await earlier.query(
         "UPDATE products SET description='changed',version=version+1 WHERE product_id='product-a'"
@@ -947,8 +1018,17 @@ describeDb("local strategy routes with real PostgreSQL", () => {
       expect(await submit(draft.data.planId, draft.data.version)).toMatchObject(
         { status: 409, body: { errorCode: "conflict.version_mismatch" } }
       );
+      expect(
+        await approve(reviewDraft.data.planId, reviewDraft.data.version)
+      ).toMatchObject({
+        status: 409,
+        body: { errorCode: "conflict.version_mismatch" }
+      });
       expect(await counts()).toEqual(countBefore);
-      expect(await latest()).toEqual({ status: 200, body: draft });
+      expect(await latest()).toEqual({
+        status: 200,
+        body: { ...review.body, applicability: "stale" }
+      });
     } finally {
       await earlier.query("ROLLBACK");
       earlier.release();
@@ -974,6 +1054,14 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     });
     expect(legacy.body.reviewEvidence.missingRequiredInputs).toEqual([]);
     expect(await submit("legacy-plan", 2)).toMatchObject({
+      status: 409,
+      body: { errorCode: "conflict.version_mismatch" }
+    });
+    expect(await counts()).toEqual(before);
+    await pool.query(
+      "UPDATE store_strategic_plans SET status='ready_for_review' WHERE id='legacy-plan'"
+    );
+    expect(await approve("legacy-plan", 2)).toMatchObject({
       status: 409,
       body: { errorCode: "conflict.version_mismatch" }
     });
@@ -1105,6 +1193,430 @@ describeDb("local strategy routes with real PostgreSQL", () => {
       await pool.query("ALTER TABLE unavailable_assets RENAME TO assets");
     }
     expect(await latest()).toEqual(submitted);
+  });
+
+  it("approves another creator's exact version through TCP and preserves safe projections and historical replays", async () => {
+    const { draft, submitted, planId, version } = await readyPlan();
+    roles.set("workspace-a:strategy-reviewer", "reviewer");
+    if (!app.server.listening) await app.listen({ host: "127.0.0.1", port: 0 });
+    const server = app.server.address();
+    if (!server || typeof server === "string")
+      throw new Error("Expected listening test server");
+    const response = await fetch(
+      "http://127.0.0.1:" + server.port + A + "/" + planId + "/approve",
+      {
+        method: "POST",
+        headers: {
+          ...headers,
+          "x-nashir-local-actor-id": "strategy-reviewer",
+          "x-nashir-granted-permissions": `${READ},${APPROVE}`,
+          "idempotency-key": "strategy-approve-0001",
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({ version })
+      }
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const result = await response.json();
+    expect(result).toMatchObject({
+      projection: "review",
+      applicability: "current",
+      data: {
+        ...submitted.body.data,
+        status: "approved",
+        approvedAt: expect.any(String)
+      },
+      reviewEvidence: {
+        ...submitted.body.reviewEvidence,
+        approvedBy: "strategy-reviewer",
+        selfApproved: false
+      }
+    });
+    expect(Date.parse(result.data.approvedAt)).toBeGreaterThanOrEqual(
+      Date.parse(result.data.generatedAt)
+    );
+    const historical = { status: 200, body: result };
+    const safe = {
+      status: 200,
+      body: {
+        projection: "approved",
+        applicability: "current",
+        data: result.data
+      }
+    };
+    expect(await approvedRead(planId)).toEqual(safe);
+    expect(await approvedRead()).toEqual(safe);
+    expect(JSON.stringify(safe)).not.toContain(privateGoal);
+    expect(JSON.stringify(safe)).not.toContain("monthlyMarketingBudget");
+    expect(JSON.stringify(safe)).not.toContain("reviewEvidence");
+    expect(JSON.stringify(safe)).not.toContain("strategy-reviewer");
+    expect(JSON.stringify(safe)).not.toContain("inventoryRevisions");
+    expect(await latest()).toEqual(historical);
+    expect(
+      (await approvedRead(planId, { url: A + "/" + planId + REVIEW })).status
+    ).toBe(403);
+    expect(await approve(planId, version)).toEqual(historical);
+    expect(await submit(planId, version)).toEqual(submitted);
+    expect(await create()).toEqual(draft);
+
+    const audit = (
+      await pool.query(
+        "SELECT * FROM audit_events WHERE action_name='store_strategy.approved'"
+      )
+    ).rows;
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      actor_id: "strategy-reviewer",
+      workspace_id: "workspace-a",
+      resource_id: planId,
+      before_state: { planId, version, status: "ready_for_review" },
+      after_state: {
+        planId,
+        version,
+        status: "approved",
+        approvedAt: result.data.approvedAt,
+        approvedBy: "strategy-reviewer",
+        selfApproved: false
+      }
+    });
+    const reservations = (
+      await pool.query(
+        "SELECT * FROM idempotency_records WHERE operation_name='store_strategy.approve'"
+      )
+    ).rows;
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0]).toMatchObject({
+      resource_id: planId,
+      status: "completed",
+      response_body: null
+    });
+    expect(JSON.stringify({ audit, reservations })).not.toContain(privateGoal);
+    const newer = await create({
+      headers: { "idempotency-key": "strategy-new-draft" }
+    });
+    expect(newer.body.data.version).toBe(version + 1);
+    expect(await latest()).toEqual({ status: 200, body: newer.body });
+    expect(await approvedRead()).toEqual(safe);
+    expect((await approvedRead(newer.body.data.planId)).status).toBe(404);
+    await pool.query(
+      "UPDATE products SET version=version+1 WHERE product_id='product-b'"
+    );
+    expect(await approvedRead()).toEqual(safe);
+    await pool.query(
+      "UPDATE products SET description='changed',version=version+1 WHERE product_id='product-a'"
+    );
+    expect(await approvedRead()).toEqual({
+      status: 200,
+      body: { ...safe.body, applicability: "stale" }
+    });
+    expect(await approve(planId, version)).toEqual(historical);
+    expect(await submit(planId, version)).toEqual(submitted);
+    expect(await create()).toEqual(draft);
+    const before = await counts();
+    expect(await approve(planId, version + 1)).toMatchObject({
+      status: 409,
+      body: { errorCode: "idempotency.conflict" }
+    });
+    expect(
+      (
+        await approve(planId, version, {
+          headers: { "idempotency-key": "strategy-other-approval" }
+        })
+      ).status
+    ).toBe(409);
+    expect(
+      (
+        await approve(planId, version, {
+          headers: { "x-nashir-granted-permissions": READ }
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await approve(planId, version, {
+          headers: { "x-nashir-local-workspaces": "workspace-b" }
+        })
+      ).status
+    ).toBe(404);
+    expect(await counts()).toEqual(before);
+    const outside = await approvedRead(planId, {
+      url: B + "/" + planId,
+      headers: { "x-nashir-local-workspaces": "workspace-a,workspace-b" }
+    });
+    expect(outside.status).toBe(404);
+    expect(
+      await approvedRead("unknown", {
+        url: B + "/unknown",
+        headers: { "x-nashir-local-workspaces": "workspace-a,workspace-b" }
+      })
+    ).toEqual(outside);
+
+    const fresh = (
+      await create({
+        headers: { "idempotency-key": "strategy-fresh-after-change" }
+      })
+    ).body;
+    expect(
+      (
+        await submit(fresh.data.planId, fresh.data.version, {
+          headers: { "idempotency-key": "strategy-submit-fresh" }
+        })
+      ).status
+    ).toBe(200);
+    const freshApproval = await approve(fresh.data.planId, fresh.data.version, {
+      headers: { "idempotency-key": "strategy-approve-fresh" }
+    });
+    expect(freshApproval.status).toBe(200);
+    expect(await approvedRead()).toEqual({
+      status: 200,
+      body: {
+        projection: "approved",
+        applicability: "current",
+        data: freshApproval.body.data
+      }
+    });
+    expect(await approvedRead(planId)).toEqual({
+      status: 200,
+      body: { ...safe.body, applicability: "stale" }
+    });
+  });
+
+  it.each(["owner", "admin"] as const)(
+    "allows only a verified %s to explicitly self-approve, even when forged roles are sent",
+    async (role) => {
+      const { planId, version, submitted } = await readyPlan();
+      const self = {
+        "x-nashir-local-actor-id": "strategy-actor",
+        "x-nashir-granted-permissions": `${READ},${MANAGE},${APPROVE}`,
+        "x-nashir-role": "owner"
+      };
+      const before = await counts();
+      expect((await approve(planId, version, { headers: self })).status).toBe(
+        409
+      );
+      // Authority for another workspace must not grant self-approval here.
+      roles.set("workspace-b:strategy-actor", role);
+      expect((await approve(planId, version, { headers: self })).status).toBe(
+        409
+      );
+      for (const denied of [
+        "reviewer",
+        "editor",
+        "publisher",
+        "analyst",
+        "viewer"
+      ] as const) {
+        roles.set("workspace-a:strategy-actor", denied);
+        expect((await approve(planId, version, { headers: self })).status).toBe(
+          409
+        );
+      }
+      expect(await counts()).toEqual(before);
+      expect(await latest()).toEqual(submitted);
+      roles.set("workspace-a:strategy-actor", role);
+      const result = await approve(planId, version, { headers: self });
+      expect(result).toMatchObject({
+        status: 200,
+        body: {
+          reviewEvidence: {
+            createdBy: "strategy-actor",
+            approvedBy: "strategy-actor",
+            selfApproved: true
+          }
+        }
+      });
+      const audit = (
+        await pool.query(
+          "SELECT * FROM audit_events WHERE action_name='store_strategy.approved'"
+        )
+      ).rows;
+      expect(audit).toHaveLength(1);
+      expect(audit[0].after_state).toMatchObject({
+        selfApproved: true,
+        verifiedMembershipRole: role
+      });
+      expect(await counts()).toEqual({
+        ...before,
+        audits: before.audits + 1,
+        reservations: before.reservations + 1
+      });
+      roles.delete("workspace-a:strategy-actor");
+      // Historical result is not a new self-action; current membership and
+      // projection permission are still enforced by the route.
+      expect(await approve(planId, version, { headers: self })).toEqual(result);
+      expect(
+        (
+          await approve(planId, version, {
+            headers: { ...self, "x-nashir-granted-permissions": READ }
+          })
+        ).status
+      ).toBe(403);
+    }
+  );
+
+  it("denies draft, wrong version, forbidden permissions, forged payloads and cross-workspace approval before writes", async () => {
+    await seed();
+    await completeProfile();
+    const { body: draft } = await create();
+    const { planId, version } = draft.data;
+    const before = await counts();
+    expect((await approve(planId, version)).status).toBe(409);
+    expect(await counts()).toEqual(before);
+    expect((await submit(planId, version)).status).toBe(200);
+    const afterSubmit = await counts();
+    for (const payload of [
+      { version: "1" },
+      { version: 0 },
+      { version, selfApproved: true },
+      { version, role: "owner" },
+      { version, approvedBy: "forged" },
+      { version, workspaceId: "workspace-b" },
+      {}
+    ])
+      expect((await approve(planId, version, { payload })).status).toBe(422);
+    for (const permissions of [
+      READ,
+      APPROVE,
+      `${READ},${MANAGE}`,
+      "nashir.content.approve"
+    ])
+      expect(
+        (
+          await approve(planId, version, {
+            headers: { "x-nashir-granted-permissions": permissions },
+            payload: {}
+          })
+        ).status
+      ).toBe(403);
+    expect((await approve(planId, version + 1)).status).toBe(409);
+    expect(
+      (
+        await approve(planId, version, {
+          headers: { "idempotency-key": "short" }
+        })
+      ).status
+    ).toBe(422);
+    expect(
+      (
+        await approve(planId, version, {
+          url: A + "/" + planId + "/approve?role=owner"
+        })
+      ).status
+    ).toBe(422);
+    const both = { "x-nashir-local-workspaces": "workspace-a,workspace-b" };
+    const foreign = await approve(planId, version, {
+      url: B + "/" + planId + "/approve",
+      headers: both
+    });
+    expect(foreign.status).toBe(404);
+    expect(
+      await approve("unknown", version, {
+        url: B + "/unknown/approve",
+        headers: both
+      })
+    ).toEqual(foreign);
+    expect(await counts()).toEqual(afterSubmit);
+  });
+
+  it.each(["product", "asset", "profile"])(
+    "refuses approval when %s evidence changes after submission",
+    async (source) => {
+      const { planId, version, submitted } = await readyPlan();
+      if (source === "product")
+        await pool.query(
+          "UPDATE products SET description='changed',version=version+1 WHERE product_id='product-a'"
+        );
+      if (source === "asset")
+        await pool.query(
+          "INSERT INTO assets (id,workspace_id,name,type,usage_rights) VALUES ('changed-asset','workspace-a','Changed','image','unknown')"
+        );
+      if (source === "profile")
+        await pool.query(
+          "UPDATE store_profiles SET store_name='Changed',updated_at=clock_timestamp() WHERE workspace_id='workspace-a'"
+        );
+      const before = await counts();
+      expect(await approve(planId, version)).toMatchObject({
+        status: 409,
+        body: { errorCode: "conflict.version_mismatch" }
+      });
+      expect(await counts()).toEqual(before);
+      expect(await latest()).toEqual({
+        status: 200,
+        body: { ...submitted.body, applicability: "stale" }
+      });
+      expect((await approvedRead()).status).toBe(404);
+    }
+  );
+
+  it("rolls back approval and reservation on audit failure; concurrent distinct approval intents have one winner", async () => {
+    const { planId, version, submitted } = await readyPlan();
+    const before = await counts();
+    await pool.query(
+      "ALTER TABLE audit_events ADD CONSTRAINT test_reject_approval CHECK (action_name <> 'store_strategy.approved')"
+    );
+    try {
+      expect((await approve(planId, version)).status).toBe(500);
+      expect(await counts()).toEqual(before);
+      expect(await latest()).toEqual(submitted);
+      expect((await approvedRead()).status).toBe(404);
+    } finally {
+      await pool.query(
+        "ALTER TABLE audit_events DROP CONSTRAINT test_reject_approval"
+      );
+    }
+    const [first, replay, competitor] = await Promise.all([
+      approve(planId, version),
+      approve(planId, version),
+      approve(planId, version, {
+        headers: {
+          "x-nashir-local-actor-id": "competing-actor",
+          "idempotency-key": "strategy-approval-other"
+        }
+      })
+    ]);
+    expect(first).toEqual(replay);
+    expect([first.status, competitor.status].sort()).toEqual([200, 409]);
+    expect(await counts()).toEqual({
+      ...before,
+      audits: before.audits + 1,
+      reservations: before.reservations + 1
+    });
+  });
+
+  it("does not interpret unavailable evidence as approval readiness, and revalidates the approved read independently", async () => {
+    const { planId, version, submitted } = await readyPlan();
+    const before = await counts();
+    await pool.query("ALTER TABLE assets RENAME TO unavailable_assets");
+    try {
+      expect((await approve(planId, version)).status).toBe(500);
+      expect(await counts()).toEqual(before);
+      expect((await approvedRead()).status).toBe(404);
+    } finally {
+      await pool.query("ALTER TABLE unavailable_assets RENAME TO assets");
+    }
+    expect(await latest()).toEqual(submitted);
+    const result = await approve(planId, version);
+    expect(result.status).toBe(200);
+    await pool.query("ALTER TABLE assets RENAME TO unavailable_assets");
+    try {
+      expect(await approvedRead()).toEqual({
+        status: 200,
+        body: {
+          projection: "approved",
+          data: result.body.data,
+          applicability: "unverified"
+        }
+      });
+      expect(await latest()).toEqual({
+        status: 200,
+        body: { ...result.body, applicability: "unverified" }
+      });
+      expect(await approve(planId, version)).toEqual(result);
+    } finally {
+      await pool.query("ALTER TABLE unavailable_assets RENAME TO assets");
+    }
+    expect((await approvedRead()).body.applicability).toBe("current");
   });
 
   it("does not silently select an older draft when a submitted row lacks sufficient evidence", async () => {
