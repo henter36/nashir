@@ -21,6 +21,7 @@ import {
   LOCAL_PRODUCT_RUNTIME_REQUEST_ENV
 } from "../../src/local-product-runtime.js";
 import { StoreStrategicPlanRepository } from "../../src/store-strategy/store-strategy-repository.js";
+import { captureStrategyInventory } from "../../src/store-strategy/store-strategy-inventory.js";
 import { createLocalE2eTestApp } from "../helpers/local-e2e-test-app.js";
 
 const A = "/workspaces/workspace-a/store-strategic-plans";
@@ -162,6 +163,61 @@ describeDb("local strategy routes with real PostgreSQL", () => {
       ...overrides
     });
   }
+  async function completeProfile() {
+    const profile = await app.inject({
+      method: "PUT",
+      url: "/workspaces/workspace-a/store-profile",
+      headers: {
+        ...headers,
+        "x-nashir-granted-permissions":
+          "nashir.store_profile.read,nashir.store_profile.update",
+        "idempotency-key": "strategy-profile-complete"
+      },
+      payload: {
+        storeName: "Complete store",
+        storeType: "online",
+        businessCategory: "Retail",
+        salesChannels: [{ channel: "online_store" }],
+        preferredChannels: ["instagram"],
+        targetAudience: {
+          ageBand: "25-34",
+          gender: "all",
+          purchaseMotives: ["quality"]
+        },
+        audienceLocation: "Riyadh",
+        brandTone: ["professional"],
+        deliverySpeed: "2 days",
+        returnsPolicy: "14 days",
+        policyAnswers: {
+          prohibitedPhrasesExist: "no",
+          prohibitedClaimsExist: "no",
+          restrictedProductsExist: "no",
+          customerImagePolicy: "yes",
+          recognizableFacesAllowed: "no",
+          culturalOrRegulatorySensitivity: "no"
+        }
+      }
+    });
+    expect(profile.statusCode).toBe(200);
+  }
+
+  function submit(
+    planId: string,
+    version: number,
+    overrides: Partial<InjectOptions> = {}
+  ) {
+    return request({
+      method: "POST",
+      url: A + "/" + planId + "/review",
+      payload: { version },
+      ...overrides,
+      headers: {
+        "idempotency-key": "strategy-submit-0001",
+        ...overrides.headers
+      }
+    });
+  }
+
   async function counts() {
     return (
       await pool.query(
@@ -170,7 +226,7 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     ).rows[0];
   }
 
-  it("registers only accepted draft routes; no lifecycle actions or HEAD route", async () => {
+  it("registers draft and exact review routes but no approval or HEAD route", async () => {
     const path = "/workspaces/:workspaceId/store-strategic-plans";
     expect(app.hasRoute({ method: "POST", url: path })).toBe(true);
     expect(app.hasRoute({ method: "GET", url: path + "/latest" })).toBe(true);
@@ -179,13 +235,14 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     for (const action of ["review", "approve"]) {
       expect(
         app.hasRoute({ method: "POST", url: path + "/:planId/" + action })
-      ).toBe(false);
+      ).toBe(action === "review");
       expect(
         (
           await app.inject({
             method: "POST",
             url: A + "/unknown/" + action,
-            headers
+            headers,
+            payload: { version: 1 }
           })
         ).statusCode
       ).toBe(404);
@@ -244,41 +301,7 @@ describeDb("local strategy routes with real PostgreSQL", () => {
 
   it("accepts complete scoped inventory for internal draft readiness independently of rights", async () => {
     await seed();
-    const profile = await app.inject({
-      method: "PUT",
-      url: "/workspaces/workspace-a/store-profile",
-      headers: {
-        ...headers,
-        "x-nashir-granted-permissions":
-          "nashir.store_profile.read,nashir.store_profile.update",
-        "idempotency-key": "strategy-profile-complete"
-      },
-      payload: {
-        storeName: "Complete store",
-        storeType: "online",
-        businessCategory: "Retail",
-        salesChannels: [{ channel: "online_store" }],
-        preferredChannels: ["instagram"],
-        targetAudience: {
-          ageBand: "25-34",
-          gender: "all",
-          purchaseMotives: ["quality"]
-        },
-        audienceLocation: "Riyadh",
-        brandTone: ["professional"],
-        deliverySpeed: "2 days",
-        returnsPolicy: "14 days",
-        policyAnswers: {
-          prohibitedPhrasesExist: "no",
-          prohibitedClaimsExist: "no",
-          restrictedProductsExist: "no",
-          customerImagePolicy: "yes",
-          recognizableFacesAllowed: "no",
-          culturalOrRegulatorySensitivity: "no"
-        }
-      }
-    });
-    expect(profile.statusCode).toBe(200);
+    await completeProfile();
     // The other workspace's populated library must not affect this verified empty one.
     await pool.query(
       "INSERT INTO assets (id,workspace_id,name,type,usage_rights) VALUES ('outside','workspace-b','Other asset','image','unknown')"
@@ -743,13 +766,354 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     }
   });
 
-  it("does not silently select an older draft when the newest version is outside this slice", async () => {
+  it("submits the exact complete version via actual HTTP and revalidates only on fresh reads", async () => {
+    await seed();
+    await completeProfile();
+    const draft = await create();
+    const { planId, version } = draft.body.data;
+    if (!app.server.listening) await app.listen({ host: "127.0.0.1", port: 0 });
+    const serverAddress = app.server.address();
+    if (!serverAddress || typeof serverAddress === "string")
+      throw new Error("Expected listening test server");
+    const response = await fetch(
+      "http://127.0.0.1:" + serverAddress.port + A + "/" + planId + "/review",
+      {
+        method: "POST",
+        headers: {
+          ...headers,
+          "idempotency-key": "strategy-submit-0001",
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({ version })
+      }
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const submitted = await response.json();
+    expect(submitted).toMatchObject({
+      projection: "review",
+      applicability: "current",
+      data: {
+        ...draft.body.data,
+        status: "ready_for_review",
+        approvedAt: null
+      },
+      reviewEvidence: {
+        ...draft.body.reviewEvidence,
+        selfApproved: null,
+        missingRequiredInputs: []
+      }
+    });
+    expect(JSON.stringify(submitted)).not.toContain("inventoryRevisions");
+    expect(JSON.stringify(submitted.data)).not.toContain(privateGoal);
+    const original = { status: 200, body: submitted };
+    expect(await submit(planId, version)).toEqual(original);
+    expect(await latest()).toEqual(original);
+    const audit = (
+      await pool.query(
+        "SELECT * FROM audit_events WHERE action_name='store_strategy.submitted_for_review'"
+      )
+    ).rows;
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      actor_id: "strategy-actor",
+      workspace_id: "workspace-a"
+    });
+    expect(JSON.stringify(audit)).not.toContain(privateGoal);
+    const reservations = (
+      await pool.query(
+        "SELECT * FROM idempotency_records WHERE operation_name='store_strategy.submit_review'"
+      )
+    ).rows;
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0]).toMatchObject({
+      status: "completed",
+      resource_id: planId,
+      response_status_code: 200,
+      response_body: null
+    });
+    expect(await create()).toEqual(draft);
+    // Other workspace changes never invalidate the capture.
+    await pool.query(
+      "UPDATE products SET version=version+1 WHERE product_id='product-b'"
+    );
+    expect(await latest()).toEqual(original);
+    // Metadata-only same-count edit changes the scoped digest.
+    await pool.query(
+      "UPDATE products SET description='changed', version=version+1 WHERE product_id='product-a'"
+    );
+    expect(await latest()).toEqual({
+      status: 200,
+      body: { ...submitted, applicability: "stale" }
+    });
+    expect(await submit(planId, version)).toEqual(original);
+    const before = await counts();
+    expect(await submit(planId, version + 1)).toMatchObject({
+      status: 409,
+      body: { errorCode: "idempotency.conflict" }
+    });
+    expect(
+      (
+        await submit(planId, version, {
+          headers: { "idempotency-key": "strategy-other-submit" }
+        })
+      ).status
+    ).toBe(409);
+    expect(
+      (
+        await submit(planId, version, {
+          headers: { "x-nashir-granted-permissions": READ }
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await submit(planId, version, {
+          headers: { "x-nashir-local-workspaces": "workspace-b" }
+        })
+      ).status
+    ).toBe(404);
+    expect(
+      (await request({ method: "GET", url: A + "/" + planId })).status
+    ).toBe(404);
+    expect(await counts()).toEqual(before);
+  });
+
+  it.each(["product", "asset", "profile"])(
+    "blocks submission after an observed %s revision changes",
+    async (source) => {
+      await seed();
+      await completeProfile();
+      await pool.query(
+        "INSERT INTO assets (id,workspace_id,name,type,usage_rights) VALUES ('asset-a','workspace-a','Local asset','image','unknown')"
+      );
+      const { body: draft } = await create();
+      const { planId, version } = draft.data;
+      expect(draft.reviewEvidence.missingRequiredInputs).toEqual([]);
+      if (source === "product")
+        await pool.query(
+          "UPDATE products SET description='new',version=version+1 WHERE product_id='product-a'"
+        );
+      if (source === "asset")
+        await pool.query(
+          "UPDATE assets SET url='https://example.invalid/new',version=version+1 WHERE id='asset-a'"
+        );
+      if (source === "profile")
+        await pool.query(
+          "UPDATE store_profiles SET store_name='Changed',updated_at=clock_timestamp() WHERE workspace_id='workspace-a'"
+        );
+      const before = await counts();
+      expect((await submit(planId, version)).status).toBe(409);
+      expect(await counts()).toEqual(before);
+      expect(await latest()).toEqual({ status: 200, body: draft });
+    }
+  );
+
+  it("rejects late-committed catalog edits even when both old aggregate summaries are identical", async () => {
+    await seed();
+    await completeProfile();
+    await pool.query(
+      "INSERT INTO assets (id,workspace_id,name,type,usage_rights,status,url) VALUES ('asset-one','workspace-a','First','image','owned','active','https://example.invalid/old')"
+    );
+    const earlier = await pool.connect();
+    try {
+      await earlier.query("BEGIN");
+      await earlier.query("SELECT now()");
+      await pool.query(
+        "INSERT INTO products (product_id,workspace_id,name,status,description) VALUES ('later-product','workspace-a','Later','active','later')"
+      );
+      await pool.query(
+        "INSERT INTO assets (id,workspace_id,name,type,usage_rights,status,url) VALUES ('later-asset','workspace-a','Later','image','owned','active','https://example.invalid/later')"
+      );
+      const draft = (await create()).body;
+      const before = await captureStrategyInventory(pool, "workspace-a");
+      await earlier.query(
+        "UPDATE products SET description='changed',version=version+1 WHERE product_id='product-a'"
+      );
+      await earlier.query(
+        "UPDATE assets SET url='https://example.invalid/changed',version=version+1 WHERE id='asset-one'"
+      );
+      await earlier.query("COMMIT");
+      const after = await captureStrategyInventory(pool, "workspace-a");
+      expect(after.products).toEqual(before.products);
+      expect(after.assets).toEqual(before.assets);
+      expect(after.inventoryRevisions.productCatalog).not.toEqual(
+        before.inventoryRevisions.productCatalog
+      );
+      expect(after.inventoryRevisions.assetLibrary).not.toEqual(
+        before.inventoryRevisions.assetLibrary
+      );
+      const countBefore = await counts();
+      expect(await submit(draft.data.planId, draft.data.version)).toMatchObject(
+        { status: 409, body: { errorCode: "conflict.version_mismatch" } }
+      );
+      expect(await counts()).toEqual(countBefore);
+      expect(await latest()).toEqual({ status: 200, body: draft });
+    } finally {
+      await earlier.query("ROLLBACK");
+      earlier.release();
+    }
+  });
+
+  it("does not promote or backfill a complete legacy draft lacking exact inventory revisions", async () => {
+    await seed();
+    await completeProfile();
+    const draft = (await create()).body;
+    expect(draft.reviewEvidence.missingRequiredInputs).toEqual([]);
+    // Insert a separate historical version without the #277 private fields.
+    await pool.query(
+      "INSERT INTO store_strategic_plans SELECT (jsonb_populate_record(NULL::store_strategic_plans, to_jsonb(p) || jsonb_build_object('id','legacy-plan','version',2,'evidence_snapshot',p.evidence_snapshot-'inventoryRevisions'))).* FROM store_strategic_plans p WHERE id=$1",
+      [draft.data.planId]
+    );
+    const before = await counts();
+    const legacy = await latest();
+    expect(legacy.body.data).toMatchObject({
+      planId: "legacy-plan",
+      status: "draft",
+      version: 2
+    });
+    expect(legacy.body.reviewEvidence.missingRequiredInputs).toEqual([]);
+    expect(await submit("legacy-plan", 2)).toMatchObject({
+      status: 409,
+      body: { errorCode: "conflict.version_mismatch" }
+    });
+    expect(await counts()).toEqual(before);
+    const actual = await pool.query(
+      "SELECT evidence_snapshot FROM store_strategic_plans WHERE id='legacy-plan'"
+    );
+    expect(actual.rows[0].evidence_snapshot).not.toHaveProperty(
+      "inventoryRevisions"
+    );
+  });
+
+  it("rejects incomplete captures, invalid versions, forged input and foreign identities without writes", async () => {
+    await seed();
+    const draft = (await create()).body;
+    const { planId, version } = draft.data;
+    const before = await counts();
+    for (const payload of [
+      { version: 0 },
+      { version: -1 },
+      { version: 1.2 },
+      { version: "1" },
+      { version, status: "approved" },
+      { version, workspaceId: "workspace-b" },
+      {}
+    ]) {
+      expect((await submit(planId, version, { payload })).status).toBe(422);
+    }
+    expect(
+      (
+        await submit(planId, version, {
+          headers: { "idempotency-key": "short" }
+        })
+      ).status
+    ).toBe(422);
+    expect(
+      (
+        await submit(planId, version, {
+          url: A + "/" + planId + "/review?workspaceId=workspace-b"
+        })
+      ).status
+    ).toBe(422);
+    expect((await submit(planId, version + 1)).status).toBe(409);
+    expect((await submit(planId, version)).status).toBe(409);
+    const both = { "x-nashir-local-workspaces": "workspace-a,workspace-b" };
+    const outside = await submit(planId, version, {
+      url: B + "/" + planId + "/review",
+      headers: both
+    });
+    expect(outside.status).toBe(404);
+    expect(
+      await submit("unknown", version, {
+        url: B + "/unknown/review",
+        headers: both
+      })
+    ).toEqual(outside);
+    expect(
+      (
+        await submit(planId, version, {
+          payload: {},
+          headers: { "x-nashir-granted-permissions": READ }
+        })
+      ).status
+    ).toBe(403);
+    expect(await counts()).toEqual(before);
+  });
+
+  it("serializes concurrent submission and rolls back both reservation and transition on audit failure", async () => {
+    await seed();
+    await completeProfile();
+    const { body: draft } = await create();
+    const { planId, version } = draft.data;
+    const before = await counts();
+    await pool.query(
+      "ALTER TABLE audit_events ADD CONSTRAINT test_reject_submission CHECK (action_name <> 'store_strategy.submitted_for_review')"
+    );
+    try {
+      expect((await submit(planId, version)).status).toBe(500);
+      expect(await counts()).toEqual(before);
+      expect(await latest()).toEqual({ status: 200, body: draft });
+    } finally {
+      await pool.query(
+        "ALTER TABLE audit_events DROP CONSTRAINT test_reject_submission"
+      );
+    }
+    const [first, replay, competing] = await Promise.all([
+      submit(planId, version),
+      submit(planId, version),
+      submit(planId, version, {
+        headers: { "idempotency-key": "strategy-competing-submit" }
+      })
+    ]);
+    // Exactly one distinct intent wins the row lock; same-key callers agree.
+    expect(first).toEqual(replay);
+    expect([first.status, competing.status].sort()).toEqual([200, 409]);
+    expect(await counts()).toEqual({
+      ...before,
+      audits: before.audits + 1,
+      reservations: before.reservations + 1
+    });
+  });
+
+  it("does not interpret unavailable live inventory as proof, including after submission", async () => {
+    await seed();
+    await completeProfile();
+    const { body: draft } = await create();
+    const { planId, version } = draft.data;
+    const before = await counts();
+    await pool.query("ALTER TABLE assets RENAME TO unavailable_assets");
+    try {
+      expect(await submit(planId, version)).toMatchObject({
+        status: 500,
+        body: { errorCode: "internal.error" }
+      });
+      expect(await counts()).toEqual(before);
+    } finally {
+      await pool.query("ALTER TABLE unavailable_assets RENAME TO assets");
+    }
+    const submitted = await submit(planId, version);
+    expect(submitted.status).toBe(200);
+    await pool.query("ALTER TABLE assets RENAME TO unavailable_assets");
+    try {
+      expect(await latest()).toEqual({
+        status: 200,
+        body: { ...submitted.body, applicability: "unverified" }
+      });
+      expect(await submit(planId, version)).toEqual(submitted);
+    } finally {
+      await pool.query("ALTER TABLE unavailable_assets RENAME TO assets");
+    }
+    expect(await latest()).toEqual(submitted);
+  });
+
+  it("does not silently select an older draft when a submitted row lacks sufficient evidence", async () => {
     await seed();
     await create();
     const newer = await create({
       headers: { "idempotency-key": "strategy-key-0002" }
     });
-    // Simulate a future DB state, without exposing any review/approval route.
+    // Simulate an invalid submitted row without sufficient captured review evidence.
     await pool.query(
       "UPDATE store_strategic_plans SET status='ready_for_review' WHERE id=$1",
       [newer.body.data.planId]

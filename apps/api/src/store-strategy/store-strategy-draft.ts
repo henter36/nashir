@@ -51,7 +51,7 @@ function present(value: string | null | undefined): boolean {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function missingProfileInputs(profile: StoreProfile): MissingInput[] {
+export function missingProfileInputs(profile: StoreProfile): MissingInput[] {
   const required: [MissingInput, boolean][] = [
     ["storeName", present(profile.storeName)],
     ["businessCategory", present(profile.businessCategory)],

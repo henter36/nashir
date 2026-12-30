@@ -8,12 +8,20 @@ import { IdempotencyRepository } from "../idempotency/idempotency-repository.js"
 import { StoreProfileRepository } from "../store-profile/store-profile-repository.js";
 import { captureStrategyInventory } from "./store-strategy-inventory.js";
 import {
+  evaluateReviewApplicability,
+  hasCapturedReviewEvidence,
+  type CapturedReviewEvidence,
+  type ReviewApplicability
+} from "./store-strategy-review-evidence.js";
+import type { components } from "../../../../src/generated/creator-studio-openapi-types/index.js";
+import {
   constructDraft,
   type DraftEvidence,
   type DraftResponse
 } from "./store-strategy-draft.js";
 import {
   parseStoreStrategicPlanInput,
+  parseStoreStrategicPlanVersion,
   type StoreStrategicPlanInput
 } from "./store-strategy-input.js";
 
@@ -94,6 +102,33 @@ function draftProjection(row: DraftRow): DraftResponse {
   };
 }
 
+type SubmittedResponse =
+  components["schemas"]["StoreStrategicPlanSubmittedResponse"];
+type ReviewResponse = components["schemas"]["StoreStrategicPlanReviewResponse"];
+
+function capturedEvidence(row: DraftRow): CapturedReviewEvidence {
+  return {
+    workspaceId: row.workspace_id,
+    storeId: row.store_id,
+    evidence: row.evidence_snapshot,
+    sourceSummary: row.source_summary
+  };
+}
+
+// Historical submission replay reconstructs ONLY the immutable projection
+// and original applicability, never reads current status as a new decision.
+function submittedProjection(
+  row: DraftRow,
+  applicability: ReviewApplicability
+): SubmittedResponse {
+  const original = draftProjection(row);
+  return {
+    ...original,
+    applicability,
+    data: { ...original.data, status: "ready_for_review", approvedAt: null }
+  };
+}
+
 type DraftResult =
   | { outcome: "created"; draft: DraftResponse }
   | { outcome: "invalid_input" | "not_found" };
@@ -107,6 +142,24 @@ interface DraftParams {
 }
 
 class MissingStoreProfileError extends Error {}
+
+interface SubmitParams extends DraftParams {
+  planId: string;
+  idempotencyKey: string;
+}
+
+type SubmitResult =
+  | { outcome: "submitted"; plan: SubmittedResponse }
+  | {
+      outcome: "invalid_input" | "not_found" | "conflict" | "version_conflict";
+    };
+
+type SubmitRejection = "not_found" | "version_conflict";
+class SubmitRejected extends Error {
+  constructor(readonly outcome: SubmitRejection) {
+    super("Strategy submission rejected");
+  }
+}
 
 function validatedInputs(params: DraftParams): StoreStrategicPlanInput | null {
   if (!params.actorId.trim() || !params.workspaceId.trim()) return null;
@@ -198,6 +251,176 @@ export class StoreStrategicPlanRepository {
         return { outcome: "not_found" };
       throw error;
     }
+  }
+
+  async submitForReview(params: SubmitParams): Promise<SubmitResult> {
+    const version = parseStoreStrategicPlanVersion(params.body);
+    const key = params.idempotencyKey.trim();
+    if (
+      version === null ||
+      !params.actorId.trim() ||
+      !params.workspaceId.trim() ||
+      !params.planId.trim() ||
+      params.planId.includes("\u0000") ||
+      key.length < 8 ||
+      key.length > 255
+    )
+      return { outcome: "invalid_input" };
+    const scope = {
+      workspaceId: params.workspaceId,
+      actorId: params.actorId,
+      operationName: "store_strategy.submit_review",
+      idempotencyKey: key
+    };
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify([params.planId, version]))
+      .digest("hex");
+    try {
+      return await this.audit.withTransaction(
+        async (db): Promise<SubmitResult> => {
+          const idempotency = new IdempotencyRepository(db);
+          const reserved = await idempotency.reserveIdempotencyRecord({
+            ...scope,
+            requestFingerprint: fingerprint
+          });
+          if (reserved.status === "existing") {
+            const record = reserved.record;
+            if (
+              record.requestFingerprint !== fingerprint ||
+              record.status !== "completed" ||
+              record.responseStatusCode !== 200 ||
+              record.resourceId !== params.planId
+            )
+              return { outcome: "conflict" };
+            const original = await this.readOriginalSubmission(
+              db,
+              params.workspaceId,
+              params.planId,
+              version
+            );
+            if (!original)
+              throw new Error("Strategy submission replay reference missing");
+            return { outcome: "submitted", plan: original };
+          }
+          const submitted = await this.persistSubmission(db, params, version);
+          const completed = await idempotency.markIdempotencyRecordCompleted({
+            ...scope,
+            responseStatusCode: 200,
+            responseBody: null,
+            resourceId: params.planId
+          });
+          if (!completed)
+            throw new Error(
+              "Strategy submission replay record was not completed"
+            );
+          return { outcome: "submitted", plan: submitted };
+        }
+      );
+    } catch (error) {
+      if (error instanceof SubmitRejected) return { outcome: error.outcome };
+      throw error;
+    }
+  }
+
+  private async readOriginalSubmission(
+    db: PgQueryable,
+    workspaceId: string,
+    planId: string,
+    version: number
+  ): Promise<SubmittedResponse | null> {
+    const result = await db.query<DraftRow>(
+      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND id=$2 AND version=$3 AND status IN ('ready_for_review','approved')",
+      [workspaceId, planId, version]
+    );
+    const row = result.rows[0];
+    return row && hasCapturedReviewEvidence(capturedEvidence(row))
+      ? submittedProjection(row, "current")
+      : null;
+  }
+
+  private async persistSubmission(
+    db: PgQueryable,
+    params: SubmitParams,
+    version: number
+  ): Promise<SubmittedResponse> {
+    const result = await db.query<DraftRow>(
+      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND id=$2 FOR UPDATE",
+      [params.workspaceId, params.planId]
+    );
+    const row = result.rows[0];
+    if (!row) throw new SubmitRejected("not_found");
+    if (
+      row.version !== version ||
+      row.status !== "draft" ||
+      (await evaluateReviewApplicability(db, capturedEvidence(row))) !==
+        "current"
+    ) {
+      throw new SubmitRejected("version_conflict");
+    }
+    // Only lifecycle changes; the DB trigger independently protects the
+    // immutable plan and evidence. The row lock gives different keys a
+    // single winner, including concurrent actors; no automatic submission.
+    const updated = await db.query<DraftRow>(
+      "UPDATE store_strategic_plans SET status='ready_for_review' WHERE workspace_id=$1 AND id=$2 AND version=$3 AND status='draft' RETURNING *",
+      [params.workspaceId, params.planId, version]
+    );
+    if (!updated.rows[0]) throw new SubmitRejected("version_conflict");
+    const identity = { planId: row.id, version: row.version };
+    await this.audit.createAuditEvent(
+      {
+        workspaceId: params.workspaceId,
+        actorId: params.actorId,
+        action: "store_strategy.submitted_for_review",
+        resourceType: "store_strategic_plan",
+        resourceId: row.id,
+        correlationId: params.correlationId,
+        beforeState: { ...identity, status: "draft" },
+        afterState: { ...identity, status: "ready_for_review" }
+      },
+      db
+    );
+    return submittedProjection(updated.rows[0], "current");
+  }
+
+  private async reviewProjection(
+    row: DraftRow | undefined
+  ): Promise<ReviewResponse | null> {
+    if (!row) return null;
+    if (row.status === "draft") return draftProjection(row);
+    if (
+      row.status !== "ready_for_review" ||
+      !hasCapturedReviewEvidence(capturedEvidence(row))
+    )
+      return null;
+    let applicability: ReviewApplicability = "unverified";
+    try {
+      applicability = await this.audit.withTransaction((db) =>
+        evaluateReviewApplicability(db, capturedEvidence(row))
+      );
+    } catch {
+      // Required live source is unavailable. Preserve submitted history;
+      // never claim current or fabricate empty inventory.
+    }
+    return submittedProjection(row, applicability);
+  }
+
+  async getLatestReview(workspaceId: string): Promise<ReviewResponse | null> {
+    const result = await this.db.query<DraftRow>(
+      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND status <> 'archived' ORDER BY version DESC LIMIT 1",
+      [workspaceId]
+    );
+    return this.reviewProjection(result.rows[0]);
+  }
+
+  async getReview(
+    workspaceId: string,
+    planId: string
+  ): Promise<ReviewResponse | null> {
+    const result = await this.db.query<DraftRow>(
+      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND id=$2 AND status IN ('draft','ready_for_review')",
+      [workspaceId, planId]
+    );
+    return this.reviewProjection(result.rows[0]);
   }
 
   private async persistDraft(

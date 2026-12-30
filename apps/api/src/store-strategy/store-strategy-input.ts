@@ -62,3 +62,16 @@ export function parseStoreStrategicPlanInput(
     ? parsed.data
     : null;
 }
+
+// Exact reviewed plan identifier is in the route; the body carries only the
+// immutable numeric version. No coercion or client-provided decision/actor.
+const versionRequestSchema = z
+  .object({
+    version: z.number().int().positive().safe()
+  })
+  .strict();
+
+export function parseStoreStrategicPlanVersion(body: unknown): number | null {
+  const parsed = versionRequestSchema.safeParse(body);
+  return parsed.success ? parsed.data.version : null;
+}
