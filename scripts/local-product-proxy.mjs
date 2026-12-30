@@ -34,12 +34,14 @@ function safeProductPath(url) {
 function strategyMethodStatus(url, method) {
   const [, , , , id, action] = url.split('?')[0].split('/')
   if (id === 'latest' && action) return 404
-  return method === (!id || action ? 'POST' : 'GET') ? null : 405
+  const expectedMethod = !id || action ? 'POST' : 'GET'
+  return method === expectedMethod ? null : 405
 }
 
 function assetMethodStatus(url, method) {
   const detail = url.split('?')[0].split('/').length === 5
-  return (detail ? ['GET', 'PUT'] : ['GET', 'POST']).includes(method) ? null : 405
+  const methods = detail ? ['GET', 'PUT'] : ['GET', 'POST']
+  return methods.includes(method) ? null : 405
 }
 
 function reject(res, status) {
