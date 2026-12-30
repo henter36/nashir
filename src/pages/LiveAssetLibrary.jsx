@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, FileImage, FileText, FolderOpen, Plus, Search, Video } from "lucide-react";
+import LiveAssetEditForm from "./LiveAssetEditForm.jsx";
 import ProductCatalogSourceNotice from "../components/ui/ProductCatalogSourceNotice.jsx";
 import { ASSET_TYPES, assetCreateBody, createAsset, fetchAssets, getAsset, newAssetKey } from "../utils/assetMetadataApi.js";
 
@@ -25,6 +26,8 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
   const [saving,setSaving] = useState(false);
   const [uncertain,setUncertain] = useState(false);
   const [notice,setNotice] = useState("");
+  const [editAsset,setEditAsset] = useState(null);
+  const [editNotice,setEditNotice] = useState("");
   const loadSequence = useRef(0);
   const detailSequence = useRef(0);
   const savePending = useRef(false);
@@ -48,6 +51,7 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
 
   async function select(id) {
     const sequence = ++detailSequence.current;
+    setEditNotice("");
     setDetail({id,status:"loading",asset:null,error:""});
     try {
       const asset = await getAsset(id);
@@ -92,6 +96,14 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
     }
   }
 
+  function finishEdit(asset, message) {
+    detailSequence.current += 1;
+    setEditAsset(null);
+    setEditNotice(message);
+    setDetail({id:asset.assetId,status:"ready",asset,error:""});
+    void refresh();
+  }
+
   let saveLabel = "حفظ الأصل";
   if (saving) saveLabel = "جاري الحفظ…";
   else if (uncertain) saveLabel = "إعادة محاولة الحفظ";
@@ -109,7 +121,7 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
       <section className="page-title">
         <div><div className="eyebrow"><FolderOpen size={15}/> Asset Library</div><h1>مكتبة الأصول</h1>
           <p>إدارة سجل الأصول الفعلي وربطه بكتالوج المنتجات. تُحفظ البيانات الوصفية والروابط فقط دون رفع الملفات أو اعتماد الحقوق.</p></div>
-        <button type="button" className="primary-action" disabled={saving || uncertain} onClick={() => setFormOpen((value) => !value)}><Plus size={17}/>إضافة أصل</button>
+        <button type="button" className="primary-action" disabled={saving || uncertain || Boolean(editAsset)} onClick={() => setFormOpen((value) => !value)}><Plus size={17}/>إضافة أصل</button>
       </section>
       {formOpen && <section className="upload-panel">
         <div className="upload-box"><FileText size={28}/><strong>سجل أصل وصفي</strong><span>رابط مرجعي اختياري؛ لا تُسترجع الملفات.</span></div>
@@ -117,7 +129,7 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
           <label><span>اسم الأصل</span><input required value={draft.name} disabled={saving || uncertain} onChange={(e)=>change("name",e.target.value)} /></label>
           <label><span>نوع الأصل</span><select value={draft.type} disabled={saving || uncertain} onChange={(e)=>change("type",e.target.value)}>{ASSET_TYPES.map((type)=><option key={type} value={type}>{types[type]}</option>)}</select></label>
           <label><span>رابط الأصل (اختياري)</span><input type="url" value={draft.url} disabled={saving || uncertain} onChange={(e)=>change("url",e.target.value)} /></label>
-          <label><span>ربط بمنتج</span><select value={draft.linkedProductId} disabled={saving || uncertain || catalog.status!=="ready"} onChange={(e)=>change("linkedProductId",e.target.value)}><option value="">أصل عام</option>{catalog.products.map((product)=><option key={product.productId} value={product.productId}>{product.name}</option>)}</select></label>
+          <label><span>ربط بمنتج</span><select value={draft.linkedProductId} disabled={saving || uncertain || catalog.status!=="ready"} onChange={(e)=>change("linkedProductId",e.target.value)}><option value="">أصل عام</option>{catalog.products.map((product)=><option key={product.productId} value={product.productId}>{product.name} · {product.productId}</option>)}</select></label>
           <label><span>فئة الاستخدام المعلنة</span><select value={draft.usageRights} disabled={saving || uncertain} onChange={(e)=>change("usageRights",e.target.value)}>{Object.entries(usage).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
           <label><span>الجودة المعلنة</span><select value={draft.quality} disabled={saving || uncertain} onChange={(e)=>change("quality",e.target.value)}><option value="">غير مقاسة</option>{Object.entries(quality).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
           <button className="primary-action" type="submit" disabled={saving}>{saveLabel}</button>
@@ -134,7 +146,7 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
       <section className="toolbar-card">
         <label className="search-box"><Search size={17}/><input aria-label="البحث في الأصول" value={query} onChange={(e)=>setQuery(e.target.value)} placeholder="ابحث باسم الأصل أو المنتج..." /></label>
         <div className="filter-row">{["all",...ASSET_TYPES].map((type)=><button key={type} type="button" className={filter===type?"active":""} onClick={()=>setFilter(type)}>{type==="all"?"الكل":types[type]}</button>)}</div>
-        <button type="button" className="secondary-action" disabled={snapshot.status==="loading"} onClick={()=>{setDetail({id:"",status:"idle",asset:null,error:""}); detailSequence.current+=1; void refresh();}}>إعادة تحميل الأصول</button>
+        <button type="button" className="secondary-action" disabled={snapshot.status==="loading" || Boolean(editAsset)} onClick={()=>{setEditNotice("");setDetail({id:"",status:"idle",asset:null,error:""}); detailSequence.current+=1; void refresh();}}>إعادة تحميل الأصول</button>
       </section>
       <section className="assets-layout">
         <article className="assets-grid-card">
@@ -143,7 +155,7 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
           {snapshot.status==="failed" && <p role="alert">{snapshot.error} لم يتم التحقق من مكتبة الأصول.</p>}
           {loaded && !filtered.length && <output>{rows.length?"لا توجد نتائج مطابقة.":"مكتبة الأصول الفعلية فارغة."}</output>}
           <div className="asset-grid">{filtered.map((asset)=>{
-            return <button type="button" className={"asset-card "+(detail.id===asset.assetId?"selected":"")} key={asset.assetId} onClick={()=>void select(asset.assetId)}>
+            return <button type="button" className={"asset-card "+(detail.id===asset.assetId?"selected":"")} key={asset.assetId} disabled={Boolean(editAsset)} onClick={()=>void select(asset.assetId)}>
               <div className={"asset-preview "+asset.type}><AssetIcon type={asset.type} size={28}/></div><div className="asset-body"><strong>{asset.name}</strong><span>{asset.linkedName || "أصل عام"}</span></div>
               <div className="asset-meta"><span className="status-pill amber">{rights[asset.rightsStatus]}</span><small>{statuses[asset.status]}</small></div>
             </button>;
@@ -151,6 +163,7 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
         </article>
         <aside className="asset-detail-card">
           <h2>تفاصيل الأصل</h2>
+          {editNotice && <output className="asset-notice">{editNotice}</output>}
           {!selected && detail.status==="loading" && <output>جاري تحميل التفاصيل…</output>}
           {!selected && detail.status==="failed" && <div role="alert"><p>{detail.error}</p><button className="secondary-action" onClick={()=>void select(detail.id)}>إعادة تحميل التفاصيل</button></div>}
           {!selected && detail.status!=="loading" && detail.status!=="failed" && <p>اختر أصلًا محفوظًا لعرض بياناته.</p>}
@@ -158,7 +171,10 @@ export default function LiveAssetLibrary({catalog, styles, Stat, Info}) {
             <Info label="نوع الأصل" value={types[selected.type]}/><Info label="رابط مرجعي" value={selected.url || "غير محدد"}/><Info label="المنتج المرتبط" value={selected.linkedName || "عام"}/>
             <Info label="الحالة" value={statuses[selected.status]}/><Info label="حالة الحقوق" value={rights[selected.rightsStatus]}/><Info label="فئة الاستخدام المعلنة" value={usage[selected.usageRights] || "غير محددة"}/>
             <Info label="الجودة المعلنة" value={quality[selected.quality] || selected.quality || "غير مقاسة"}/><Info label="آخر تحديث" value={new Date(selected.updatedAt).toLocaleString("ar-SA")}/><Info label="الإصدار" value={selected.version}/>
-            <div className="detail-section"><h3>الإجراءات المتبقية</h3><p>تعديل الربط ومراجعة الحقوق واستخدام الأصل في حملة ليست مفعّلة في هذا المسار.</p></div>
+            {editAsset
+              ? <LiveAssetEditForm key={editAsset.assetId + ":" + editAsset.version} asset={editAsset} catalog={catalog} onFinished={finishEdit} onCancel={()=>setEditAsset(null)}/>
+              : <button type="button" className="secondary-action" disabled={saving || uncertain} onClick={()=>{setFormOpen(false);setEditNotice("");setEditAsset(selected);}}>تعديل بيانات الأصل</button>}
+            <div className="detail-section"><h3>الإجراءات المتبقية</h3><p>مراجعة الحقوق واستخدام الأصل في حملة ليست مفعّلة في هذا المسار.</p></div>
           </>}
         </aside>
       </section>

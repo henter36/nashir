@@ -23,6 +23,14 @@ ASSET_NAME = "REAL-ASSET-RECOVERY"
 MOCK = "MOCK-ASSET-DO-NOT-USE"
 SOURCE_FAILURE = "لا تملك الصلاحية المطلوبة لمكتبة الأصول."
 LINKED_SECTION = "سجلات الأصول المرتبطة بالمنتج"
+EDIT_PRODUCT_LABEL = "المنتج المرتبط المعدل"
+EDIT_SUCCESS = "تم حفظ التعديلات بنجاح."
+EDIT_BUTTON = "تعديل بيانات الأصل"
+EDIT_SAVE = "حفظ التعديلات"
+EDIT_NAME = "اسم الأصل المعدل"
+COMPETING_NAME = "OTHER-ACTOR-EDIT"
+RECOVERED_NAME = "LOST-EDIT-RESPONSE"
+DETAIL_CARD = ".asset-detail-card"
 
 def post(path, body, key):
     req = Request(ORIGIN + path, data=json.dumps(body).encode(), headers={**AUTH, "Content-Type": "application/json", "Idempotency-Key": key}, method="POST")
@@ -43,13 +51,15 @@ post(B + ASSET_PATH, {"name": "FOREIGN-ASSET", "type": "image", "linkedProductId
 calls = []
 errors = []
 external_requests = []
-flags = {"lose": True, "deny": False}
+flags = {"lose": True, "deny": False, "lose_edit": False, "deny_write": False}
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("NASHIR_CHROMIUM_EXECUTABLE"), headless=True, args=["--no-sandbox"])
     page = browser.new_page(viewport={"width":1440,"height":960})
     page.set_default_timeout(12000)
-    page.on("pageerror",lambda error: errors.append(str(error)))
-    page.on("request",lambda req: external_requests.append(req.url) if "asset-test.invalid" in req.url else None)
+    def observe(target):
+        target.on("pageerror",lambda error: errors.append(str(error)))
+        target.on("request",lambda req: external_requests.append(req.url) if "asset-test.invalid" in req.url else None)
+    observe(page)
     page.add_init_script("localStorage.setItem('nashir_mock_asset_library', JSON.stringify({assets:[{id:'demo',name:'"+MOCK+"'}]}))")
 
     def proxy(route):
@@ -58,7 +68,15 @@ with sync_playwright() as p:
         headers = {**request.headers, **AUTH}
         if flags["deny"] and ASSET_PATH in request.url:
             headers["x-nashir-granted-permissions"] = "nashir.products.read"
+        if flags["deny_write"] and request.method=="PUT":
+            headers["x-nashir-granted-permissions"] = "nashir.assets.read"
         calls.append((request.method, request.url, headers.get("idempotency-key")))
+        if flags["lose_edit"] and request.method=="PUT":
+            flags["lose_edit"] = False
+            result = route.fetch(headers=headers)
+            assert result.status == 200
+            route.abort("failed")
+            return
         if flags["lose"] and request.method=="POST" and request.url.endswith(ASSET_PATH):
             flags["lose"] = False
             # Execute the real network request then discard the actual response.
@@ -119,7 +137,7 @@ with sync_playwright() as p:
     print("PASS canonical duplicate-name product link, lost response/retry, one persisted asset, no approval")
 
     page.locator(ASSET_CARD).filter(has_text=ASSET_NAME).click()
-    expect(page.locator(".asset-detail-card").get_by_text("تحتاج مراجعة",exact=True)).to_be_visible()
+    expect(page.locator(DETAIL_CARD).get_by_text("تحتاج مراجعة",exact=True)).to_be_visible()
     assert any(c[0]=="GET" and c[1].endswith("/assets/"+created[0]["assetId"]) for c in calls)
     page.reload()
     navigate_assets()
@@ -197,6 +215,94 @@ with sync_playwright() as p:
     assert len([c for c in calls if c[0]=="POST" and c[1].endswith(ASSET_PATH)])==2,calls
     assert not external_requests,external_requests
     print("PASS campaign metadata only, denied/retry, no selection, external fetch or additional write")
+    navigate_assets()
+    def current_asset():
+        # The edited asset is the latest row; read only the fixed scoped collection.
+        rows = read(A+ASSET_PATH)["data"]
+        matches = [row for row in rows if row["assetId"]==created[0]["assetId"]]
+        assert len(matches)==1
+        return matches[0]
+    edit_button = page.get_by_role("button",name=EDIT_BUTTON,exact=True)
+    save_button = page.get_by_role("button",name=EDIT_SAVE,exact=True)
+    recover_button = page.get_by_role("button",name="تحميل النسخة الحالية وإلغاء مسودة التعديل",exact=True)
+    edit_name = page.get_by_label(EDIT_NAME)
+    detail = page.locator(DETAIL_CARD)
+    renamed = "EDITED-CANONICAL-ASSET"
+    page.locator(ASSET_CARD).filter(has_text=ASSET_NAME).click()
+    edit_button.click()
+    expect(page.get_by_role("form",name=EDIT_BUTTON)).to_be_visible()
+    assert page.get_by_label(EDIT_PRODUCT_LABEL).locator("option[value='']").evaluate("(option) => option.disabled")
+    expect(page.get_by_label(EDIT_PRODUCT_LABEL)).to_have_value(two["productId"])
+    edit_name.fill(renamed)
+    page.get_by_label(EDIT_PRODUCT_LABEL).select_option(one["productId"])
+    save_button.click()
+    expect(detail.get_by_text(EDIT_SUCCESS,exact=False)).to_be_visible()
+    expect(page.locator(ASSET_CARD).filter(has_text=renamed)).to_be_visible()
+    current = current_asset()
+    assert current["version"]=="2" and current["linkedProductId"]==one["productId"]
+    assert current["rightsStatus"]=="needs_review" and current["usageRights"]=="owned"
+    edit_button.click()
+    expect(edit_name).to_have_value(renamed)
+    edit_name.fill("STALE-DO-NOT-WRITE")
+    # A separate browser session with a different actor performs the real update.
+    other = browser.new_page(viewport={"width":1440,"height":960})
+    observe(other)
+    def competitor_proxy(route):
+        request = route.request
+        assert request.url.startswith(ORIGIN + "/workspaces/")
+        headers = {**request.headers, **AUTH, "x-nashir-local-actor-id":"asset-browser-competitor"}
+        calls.append((request.method, request.url, headers.get("idempotency-key")))
+        route.continue_(headers=headers)
+    other.route(ORIGIN+"/workspaces/**",competitor_proxy)
+    other.goto(ORIGIN)
+    other.locator(".sidebar-nav").get_by_role("button",name="مكتبة الأصول",exact=True).click()
+    other.locator(ASSET_CARD).filter(has_text=renamed).click()
+    other.get_by_role("button",name=EDIT_BUTTON,exact=True).click()
+    other.get_by_label(EDIT_NAME).fill(COMPETING_NAME)
+    other.get_by_role("button",name=EDIT_SAVE,exact=True).click()
+    expect(other.locator(DETAIL_CARD).get_by_text(EDIT_SUCCESS,exact=False)).to_be_visible()
+    other.close()
+    competing = current_asset()
+    assert competing["version"]=="3"
+    save_button.click()
+    expect(recover_button).to_be_visible()
+    expect(save_button).to_be_disabled()
+    assert current_asset()==competing
+    recover_button.click()
+    expect(detail.get_by_text(COMPETING_NAME,exact=True)).to_be_visible()
+    edit_button.click()
+    expect(edit_name).to_have_value(COMPETING_NAME)
+    print("PASS actual edit and same-name reassignment; competing edit protected by version and explicit recovery")
+    edit_name.fill(RECOVERED_NAME)
+    flags["lose_edit"]=True
+    save_button.click()
+    expect(recover_button).to_be_visible()
+    expect(save_button).to_be_disabled()
+    recovered = current_asset()
+    assert recovered["name"]==RECOVERED_NAME and recovered["version"]=="4"
+    count_puts = len([c for c in calls if c[0]=="PUT"])
+    recover_button.click()
+    expect(detail.get_by_text(RECOVERED_NAME,exact=True)).to_be_visible()
+    assert len([c for c in calls if c[0]=="PUT"])==count_puts
+    edit_button.click()
+    edit_name.fill("UNAUTHORIZED-EDIT")
+    flags["deny_write"]=True
+    save_button.click()
+    expect(detail.get_by_text(SOURCE_FAILURE,exact=True)).to_be_visible()
+    assert current_asset()==recovered
+    flags["deny_write"]=False
+    page.get_by_role("button",name="إلغاء التعديل",exact=True).click()
+    require_scope()
+    assert not external_requests,external_requests
+    print("PASS lost actual edit response recovered by GET only, denied write unchanged; no external retrieval")
+    nav("استوديو تحليل المنتج")
+    expect_source(52)
+    picker=page.locator(".catalog-selector-card select")
+    picker.select_option(one["productId"])
+    expect(page.get_by_role("region",name=LINKED_SECTION)).to_contain_text(RECOVERED_NAME)
+    picker.select_option(two["productId"])
+    expect(page.get_by_text("لا توجد سجلات أصول مرتبطة بهذا المنتج.",exact=True)).to_be_visible()
+    print("PASS reassignment visible in downstream consumer without stale names")
     assert not errors, errors
     print("PASS no browser exceptions; real backend requests:",len(calls))
     browser.close()
