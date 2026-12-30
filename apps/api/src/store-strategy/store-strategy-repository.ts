@@ -5,6 +5,7 @@ import {
   type PgTransactionProvider
 } from "../audit/audit-repository.js";
 import { IdempotencyRepository } from "../idempotency/idempotency-repository.js";
+import type { WorkspaceRole } from "../workspace-context-guard.js";
 import { StoreProfileRepository } from "../store-profile/store-profile-repository.js";
 import { captureStrategyInventory } from "./store-strategy-inventory.js";
 import {
@@ -52,6 +53,9 @@ interface DraftRow {
   source_summary: DraftResponse["data"]["sourceInputsSummary"];
   evidence_snapshot: DraftEvidence;
   created_by: string;
+  approved_by: string | null;
+  approved_at: Date | null;
+  self_approved: boolean | null;
 }
 
 function draftProjection(row: DraftRow): DraftResponse {
@@ -105,6 +109,10 @@ function draftProjection(row: DraftRow): DraftResponse {
 type SubmittedResponse =
   components["schemas"]["StoreStrategicPlanSubmittedResponse"];
 type ReviewResponse = components["schemas"]["StoreStrategicPlanReviewResponse"];
+type ApprovalResponse =
+  components["schemas"]["StoreStrategicPlanApprovalResponse"];
+type ApprovedResponse =
+  components["schemas"]["StoreStrategicPlanApprovedResponse"];
 
 function capturedEvidence(row: DraftRow): CapturedReviewEvidence {
   return {
@@ -129,6 +137,35 @@ function submittedProjection(
   };
 }
 
+function approvalProjection(
+  row: DraftRow,
+  applicability: ReviewApplicability
+): ApprovalResponse | null {
+  if (
+    row.status !== "approved" ||
+    !row.approved_by?.trim() ||
+    !row.approved_at ||
+    row.approved_at < row.generated_at ||
+    row.self_approved !== (row.created_by === row.approved_by)
+  )
+    return null;
+  const original = draftProjection(row);
+  return {
+    ...original,
+    applicability,
+    data: {
+      ...original.data,
+      status: "approved",
+      approvedAt: row.approved_at.toISOString()
+    },
+    reviewEvidence: {
+      ...original.reviewEvidence,
+      approvedBy: row.approved_by,
+      selfApproved: row.self_approved
+    }
+  };
+}
+
 type DraftResult =
   | { outcome: "created"; draft: DraftResponse }
   | { outcome: "invalid_input" | "not_found" };
@@ -148,16 +185,22 @@ interface SubmitParams extends DraftParams {
   idempotencyKey: string;
 }
 
-type SubmitResult =
-  | { outcome: "submitted"; plan: SubmittedResponse }
-  | {
-      outcome: "invalid_input" | "not_found" | "conflict" | "version_conflict";
-    };
-
-type SubmitRejection = "not_found" | "version_conflict";
-class SubmitRejected extends Error {
-  constructor(readonly outcome: SubmitRejection) {
-    super("Strategy submission rejected");
+interface ApproveParams extends SubmitParams {
+  // Only the route's existing workspace membership guard supplies this value.
+  verifiedMembershipRole: WorkspaceRole | undefined;
+}
+type LifecycleFailure = {
+  outcome: "invalid_input" | "not_found" | "conflict" | "version_conflict";
+};
+type LifecycleResult<T, O extends string> =
+  | { outcome: O; plan: T }
+  | LifecycleFailure;
+type SubmitResult = LifecycleResult<SubmittedResponse, "submitted">;
+type ApproveResult = LifecycleResult<ApprovalResponse, "approved">;
+type LifecycleRejection = "not_found" | "version_conflict";
+class LifecycleRejected extends Error {
+  constructor(readonly outcome: LifecycleRejection) {
+    super("Strategy lifecycle action rejected");
   }
 }
 
@@ -254,6 +297,40 @@ export class StoreStrategicPlanRepository {
   }
 
   async submitForReview(params: SubmitParams): Promise<SubmitResult> {
+    return this.executeLifecycle(
+      params,
+      "store_strategy.submit_review",
+      "submitted",
+      (db, version) =>
+        this.readOriginalSubmission(
+          db,
+          params.workspaceId,
+          params.planId,
+          version
+        ),
+      (db, version) => this.persistSubmission(db, params, version)
+    );
+  }
+
+  async approve(params: ApproveParams): Promise<ApproveResult> {
+    return this.executeLifecycle(
+      params,
+      "store_strategy.approve",
+      "approved",
+      (db, version) => this.readOriginalApproval(db, params, version),
+      (db, version) => this.persistApproval(db, params, version)
+    );
+  }
+
+  // One idempotency/transaction boundary for the two exact-version actions.
+  // The operation name keeps their keys independent even for the same plan.
+  private async executeLifecycle<T, O extends string>(
+    params: SubmitParams,
+    operationName: string,
+    success: O,
+    replay: (db: PgQueryable, version: number) => Promise<T | null>,
+    persist: (db: PgQueryable, version: number) => Promise<T>
+  ): Promise<LifecycleResult<T, O>> {
     const version = parseStoreStrategicPlanVersion(params.body);
     const key = params.idempotencyKey.trim();
     if (
@@ -269,7 +346,7 @@ export class StoreStrategicPlanRepository {
     const scope = {
       workspaceId: params.workspaceId,
       actorId: params.actorId,
-      operationName: "store_strategy.submit_review",
+      operationName,
       idempotencyKey: key
     };
     const fingerprint = createHash("sha256")
@@ -277,7 +354,7 @@ export class StoreStrategicPlanRepository {
       .digest("hex");
     try {
       return await this.audit.withTransaction(
-        async (db): Promise<SubmitResult> => {
+        async (db): Promise<LifecycleResult<T, O>> => {
           const idempotency = new IdempotencyRepository(db);
           const reserved = await idempotency.reserveIdempotencyRecord({
             ...scope,
@@ -292,17 +369,12 @@ export class StoreStrategicPlanRepository {
               record.resourceId !== params.planId
             )
               return { outcome: "conflict" };
-            const original = await this.readOriginalSubmission(
-              db,
-              params.workspaceId,
-              params.planId,
-              version
-            );
+            const original = await replay(db, version);
             if (!original)
-              throw new Error("Strategy submission replay reference missing");
-            return { outcome: "submitted", plan: original };
+              throw new Error("Strategy lifecycle replay reference missing");
+            return { outcome: success, plan: original };
           }
-          const submitted = await this.persistSubmission(db, params, version);
+          const result = await persist(db, version);
           const completed = await idempotency.markIdempotencyRecordCompleted({
             ...scope,
             responseStatusCode: 200,
@@ -311,13 +383,13 @@ export class StoreStrategicPlanRepository {
           });
           if (!completed)
             throw new Error(
-              "Strategy submission replay record was not completed"
+              "Strategy lifecycle replay record was not completed"
             );
-          return { outcome: "submitted", plan: submitted };
+          return { outcome: success, plan: result };
         }
       );
     } catch (error) {
-      if (error instanceof SubmitRejected) return { outcome: error.outcome };
+      if (error instanceof LifecycleRejected) return { outcome: error.outcome };
       throw error;
     }
   }
@@ -343,19 +415,14 @@ export class StoreStrategicPlanRepository {
     params: SubmitParams,
     version: number
   ): Promise<SubmittedResponse> {
-    const result = await db.query<DraftRow>(
-      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND id=$2 FOR UPDATE",
-      [params.workspaceId, params.planId]
-    );
-    const row = result.rows[0];
-    if (!row) throw new SubmitRejected("not_found");
+    const row = await this.lockVersion(db, params);
     if (
       row.version !== version ||
       row.status !== "draft" ||
       (await evaluateReviewApplicability(db, capturedEvidence(row))) !==
         "current"
     ) {
-      throw new SubmitRejected("version_conflict");
+      throw new LifecycleRejected("version_conflict");
     }
     // Only lifecycle changes; the DB trigger independently protects the
     // immutable plan and evidence. The row lock gives different keys a
@@ -364,7 +431,7 @@ export class StoreStrategicPlanRepository {
       "UPDATE store_strategic_plans SET status='ready_for_review' WHERE workspace_id=$1 AND id=$2 AND version=$3 AND status='draft' RETURNING *",
       [params.workspaceId, params.planId, version]
     );
-    if (!updated.rows[0]) throw new SubmitRejected("version_conflict");
+    if (!updated.rows[0]) throw new LifecycleRejected("version_conflict");
     const identity = { planId: row.id, version: row.version };
     await this.audit.createAuditEvent(
       {
@@ -382,26 +449,135 @@ export class StoreStrategicPlanRepository {
     return submittedProjection(updated.rows[0], "current");
   }
 
+  private async lockVersion(
+    db: PgQueryable,
+    params: SubmitParams
+  ): Promise<DraftRow> {
+    const result = await db.query<DraftRow>(
+      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND id=$2 FOR UPDATE",
+      [params.workspaceId, params.planId]
+    );
+    const row = result.rows[0];
+    if (!row) throw new LifecycleRejected("not_found");
+    return row;
+  }
+
+  private async readOriginalApproval(
+    db: PgQueryable,
+    params: ApproveParams,
+    version: number
+  ): Promise<ApprovalResponse | null> {
+    const result = await db.query<DraftRow>(
+      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND id=$2 AND version=$3 AND status='approved' AND approved_by=$4",
+      [params.workspaceId, params.planId, version, params.actorId]
+    );
+    const row = result.rows[0];
+    return row && hasCapturedReviewEvidence(capturedEvidence(row))
+      ? approvalProjection(row, "current")
+      : null;
+  }
+
+  private async persistApproval(
+    db: PgQueryable,
+    params: ApproveParams,
+    version: number
+  ): Promise<ApprovalResponse> {
+    const row = await this.lockVersion(db, params);
+    const selfApproved = row.created_by === params.actorId;
+    const role = params.verifiedMembershipRole;
+    const canSelfApprove = role === "owner" || role === "admin";
+    if (
+      row.version !== version ||
+      row.status !== "ready_for_review" ||
+      (selfApproved && !canSelfApprove) ||
+      (await evaluateReviewApplicability(db, capturedEvidence(row))) !==
+        "current"
+    )
+      throw new LifecycleRejected("version_conflict");
+
+    // Approval time and selfApproved are server-derived, never caller input.
+    const updated = await db.query<DraftRow>(
+      "UPDATE store_strategic_plans SET status='approved', approved_by=$4, approved_at=clock_timestamp(), self_approved=$5 WHERE workspace_id=$1 AND id=$2 AND version=$3 AND status='ready_for_review' RETURNING *",
+      [params.workspaceId, params.planId, version, params.actorId, selfApproved]
+    );
+    const approved =
+      updated.rows[0] && approvalProjection(updated.rows[0], "current");
+    if (!approved)
+      throw new Error("Strategy approval metadata was not persisted");
+
+    const identity = { planId: row.id, version: row.version };
+    await this.audit.createAuditEvent(
+      {
+        workspaceId: params.workspaceId,
+        actorId: params.actorId,
+        action: "store_strategy.approved",
+        resourceType: "store_strategic_plan",
+        resourceId: row.id,
+        correlationId: params.correlationId,
+        beforeState: { ...identity, status: "ready_for_review" },
+        afterState: {
+          ...identity,
+          status: "approved",
+          approvedBy: params.actorId,
+          approvedAt: approved.data.approvedAt,
+          selfApproved,
+          ...(selfApproved && canSelfApprove
+            ? { verifiedMembershipRole: role }
+            : {})
+        }
+      },
+      db
+    );
+    return approved;
+  }
+
+  private async freshApplicability(
+    row: DraftRow
+  ): Promise<ReviewApplicability> {
+    try {
+      return await this.audit.withTransaction((db) =>
+        evaluateReviewApplicability(db, capturedEvidence(row))
+      );
+    } catch {
+      // Required live source is unavailable. Preserve historical lifecycle;
+      // never claim current or fabricate empty inventory.
+      return "unverified";
+    }
+  }
+
   private async reviewProjection(
     row: DraftRow | undefined
   ): Promise<ReviewResponse | null> {
     if (!row) return null;
     if (row.status === "draft") return draftProjection(row);
+    if (!hasCapturedReviewEvidence(capturedEvidence(row))) return null;
+    if (row.status === "ready_for_review")
+      return submittedProjection(row, await this.freshApplicability(row));
+    if (row.status === "approved")
+      return approvalProjection(row, await this.freshApplicability(row));
+    return null;
+  }
+
+  private async approvedProjection(
+    row: DraftRow | undefined
+  ): Promise<ApprovedResponse | null> {
     if (
-      row.status !== "ready_for_review" ||
+      row?.status !== "approved" ||
       !hasCapturedReviewEvidence(capturedEvidence(row))
     )
       return null;
-    let applicability: ReviewApplicability = "unverified";
-    try {
-      applicability = await this.audit.withTransaction((db) =>
-        evaluateReviewApplicability(db, capturedEvidence(row))
-      );
-    } catch {
-      // Required live source is unavailable. Preserve submitted history;
-      // never claim current or fabricate empty inventory.
-    }
-    return submittedProjection(row, applicability);
+    const approved = approvalProjection(
+      row,
+      await this.freshApplicability(row)
+    );
+    if (!approved) return null;
+    // Explicit allowlist of envelope fields; never spread the restricted review
+    // projection, approval actor metadata, or raw source snapshot to readers.
+    return {
+      projection: "approved",
+      applicability: approved.applicability,
+      data: approved.data
+    };
   }
 
   async getLatestReview(workspaceId: string): Promise<ReviewResponse | null> {
@@ -417,10 +593,31 @@ export class StoreStrategicPlanRepository {
     planId: string
   ): Promise<ReviewResponse | null> {
     const result = await this.db.query<DraftRow>(
-      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND id=$2 AND status IN ('draft','ready_for_review')",
+      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND id=$2 AND status IN ('draft','ready_for_review','approved')",
       [workspaceId, planId]
     );
     return this.reviewProjection(result.rows[0]);
+  }
+
+  async getLatestApproved(
+    workspaceId: string
+  ): Promise<ApprovedResponse | null> {
+    const result = await this.db.query<DraftRow>(
+      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND status='approved' ORDER BY version DESC LIMIT 1",
+      [workspaceId]
+    );
+    return this.approvedProjection(result.rows[0]);
+  }
+
+  async getApproved(
+    workspaceId: string,
+    planId: string
+  ): Promise<ApprovedResponse | null> {
+    const result = await this.db.query<DraftRow>(
+      "SELECT * FROM store_strategic_plans WHERE workspace_id=$1 AND id=$2 AND status='approved'",
+      [workspaceId, planId]
+    );
+    return this.approvedProjection(result.rows[0]);
   }
 
   private async persistDraft(
