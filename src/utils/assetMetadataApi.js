@@ -3,7 +3,8 @@ import { getProductCatalogApiConfig, createIdempotencyKey } from "./productCatal
 export const ASSET_TYPES = ["image", "video", "document", "audio", "other"];
 export const ASSET_RIGHTS = ["needs_review", "unknown", "approved", "rejected"];
 export const ASSET_USAGE = ["owned", "licensed", "user_generated", "unknown"];
-const STATUSES = new Set(["draft", "active", "archived"]);
+export const ASSET_STATUSES = ["draft", "active", "archived"];
+const STATUSES = new Set(ASSET_STATUSES);
 const optionalText = ["url", "previewUrl", "linkedProductId", "linkedName", "source", "quality"];
 
 const messages = {
@@ -111,4 +112,34 @@ export async function createAsset(body, key) {
   return exactAsset(await request(config, path(config), {
     method: "POST", headers: {"Idempotency-Key":key}, body: JSON.stringify(body),
   }), config);
+}
+
+export function assetEditDraft(asset) {
+  return {
+    name: asset.name, type: asset.type, url: asset.url ?? "",
+    linkedProductId: asset.linkedProductId ?? "", usageRights: asset.usageRights || "unknown",
+    quality: asset.quality ?? "", status: asset.status,
+  };
+}
+
+export function assetUpdateBody(asset, draft) {
+  const original = assetEditDraft(asset);
+  const body = {};
+  if (!draft.name.trim()) throw new Error("أدخل اسم الأصل.");
+  if (original.linkedProductId && !draft.linkedProductId) throw new Error("فك ارتباط الأصل غير متاح في هذا المسار.");
+  if (original.url && !draft.url) throw new Error("حذف الرابط غير متاح في هذا المسار؛ يمكنك استبداله.");
+  for (const field of Object.keys(original)) {
+    if (draft[field] !== original[field]) body[field] = field === "name" ? draft.name.trim() : draft[field];
+  }
+  return body;
+}
+
+export async function updateAsset(assetId, version, body) {
+  if (!/^[1-9]\d*$/u.test(version) || !Number.isSafeInteger(Number(version))) throw new AssetMetadataApiError(400);
+  const config = getProductCatalogApiConfig();
+  const asset = exactAsset(await request(config, path(config, assetId), {
+    method: "PUT", headers: {"X-Resource-Version":version}, body: JSON.stringify(body),
+  }), config, assetId);
+  if (asset.version !== String(Number(version) + 1)) throw new AssetMetadataApiError(0);
+  return asset;
 }

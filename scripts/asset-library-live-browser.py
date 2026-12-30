@@ -30,6 +30,12 @@ def post(path, body, key):
         assert response.status == 201
         return json.load(response)
 
+def put(path, body, version):
+    req = Request(ORIGIN + path, data=json.dumps(body).encode(), headers={**AUTH, "Content-Type": "application/json", "X-Resource-Version": version}, method="PUT")
+    with urlopen(req, timeout=10) as response:
+        assert response.status == 200
+        return json.load(response)["data"]
+
 def read(path):
     with urlopen(Request(ORIGIN + path, headers=AUTH), timeout=10) as response:
         return json.load(response)
@@ -43,7 +49,7 @@ post(B + ASSET_PATH, {"name": "FOREIGN-ASSET", "type": "image", "linkedProductId
 calls = []
 errors = []
 external_requests = []
-flags = {"lose": True, "deny": False}
+flags = {"lose": True, "deny": False, "lose_edit": False, "deny_write": False}
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("NASHIR_CHROMIUM_EXECUTABLE"), headless=True, args=["--no-sandbox"])
     page = browser.new_page(viewport={"width":1440,"height":960})
@@ -58,7 +64,15 @@ with sync_playwright() as p:
         headers = {**request.headers, **AUTH}
         if flags["deny"] and ASSET_PATH in request.url:
             headers["x-nashir-granted-permissions"] = "nashir.products.read"
+        if flags["deny_write"] and request.method=="PUT":
+            headers["x-nashir-granted-permissions"] = "nashir.assets.read"
         calls.append((request.method, request.url, headers.get("idempotency-key")))
+        if flags["lose_edit"] and request.method=="PUT":
+            flags["lose_edit"] = False
+            result = route.fetch(headers=headers)
+            assert result.status == 200
+            route.abort("failed")
+            return
         if flags["lose"] and request.method=="POST" and request.url.endswith(ASSET_PATH):
             flags["lose"] = False
             # Execute the real network request then discard the actual response.
@@ -197,6 +211,71 @@ with sync_playwright() as p:
     assert len([c for c in calls if c[0]=="POST" and c[1].endswith(ASSET_PATH)])==2,calls
     assert not external_requests,external_requests
     print("PASS campaign metadata only, denied/retry, no selection, external fetch or additional write")
+    navigate_assets()
+    asset_path = A+ASSET_PATH+"/"+created[0]["assetId"]
+    edit_button = page.get_by_role("button",name="تعديل بيانات الأصل",exact=True)
+    save_button = page.get_by_role("button",name="حفظ التعديلات",exact=True)
+    recover_button = page.get_by_role("button",name="تحميل النسخة الحالية وإلغاء مسودة التعديل",exact=True)
+    edit_name = page.get_by_label("اسم الأصل المعدل")
+    detail = page.locator(".asset-detail-card")
+    renamed = "EDITED-CANONICAL-ASSET"
+    page.locator(ASSET_CARD).filter(has_text=ASSET_NAME).click()
+    edit_button.click()
+    expect(page.get_by_role("form",name="تعديل بيانات الأصل")).to_be_visible()
+    assert page.get_by_label("المنتج المرتبط المعدل").locator("option[value='']").evaluate("(option) => option.disabled")
+    expect(page.get_by_label("المنتج المرتبط المعدل")).to_have_value(two["productId"])
+    edit_name.fill(renamed)
+    page.get_by_label("المنتج المرتبط المعدل").select_option(one["productId"])
+    save_button.click()
+    expect(detail.get_by_text("تم حفظ التعديلات بنجاح.",exact=False)).to_be_visible()
+    expect(page.locator(ASSET_CARD).filter(has_text=renamed)).to_be_visible()
+    current = read(asset_path)["data"]
+    assert current["version"]=="2" and current["linkedProductId"]==one["productId"]
+    assert current["rightsStatus"]=="needs_review" and current["usageRights"]=="owned"
+    edit_button.click()
+    expect(edit_name).to_have_value(renamed)
+    edit_name.fill("STALE-DO-NOT-WRITE")
+    competing = put(asset_path,{"name":"OTHER-ACTOR-EDIT"},"2")
+    assert competing["version"]=="3"
+    save_button.click()
+    expect(recover_button).to_be_visible()
+    expect(save_button).to_be_disabled()
+    assert read(asset_path)["data"]==competing
+    recover_button.click()
+    expect(detail.get_by_text("OTHER-ACTOR-EDIT",exact=True)).to_be_visible()
+    edit_button.click()
+    expect(edit_name).to_have_value("OTHER-ACTOR-EDIT")
+    print("PASS actual edit and same-name reassignment; competing edit protected by version and explicit recovery")
+    edit_name.fill("LOST-EDIT-RESPONSE")
+    flags["lose_edit"]=True
+    save_button.click()
+    expect(recover_button).to_be_visible()
+    expect(save_button).to_be_disabled()
+    recovered = read(asset_path)["data"]
+    assert recovered["name"]=="LOST-EDIT-RESPONSE" and recovered["version"]=="4"
+    count_puts = len([c for c in calls if c[0]=="PUT"])
+    recover_button.click()
+    expect(detail.get_by_text("LOST-EDIT-RESPONSE",exact=True)).to_be_visible()
+    assert len([c for c in calls if c[0]=="PUT"])==count_puts
+    edit_button.click()
+    edit_name.fill("UNAUTHORIZED-EDIT")
+    flags["deny_write"]=True
+    save_button.click()
+    expect(detail.get_by_text("لا تملك الصلاحية المطلوبة لمكتبة الأصول.",exact=True)).to_be_visible()
+    assert read(asset_path)["data"]==recovered
+    flags["deny_write"]=False
+    page.get_by_role("button",name="إلغاء التعديل",exact=True).click()
+    require_scope()
+    assert not external_requests,external_requests
+    print("PASS lost actual edit response recovered by GET only, denied write unchanged; no external retrieval")
+    nav("استوديو تحليل المنتج")
+    expect_source(52)
+    picker=page.locator(".catalog-selector-card select")
+    picker.select_option(one["productId"])
+    expect(page.get_by_role("region",name=LINKED_SECTION)).to_contain_text("LOST-EDIT-RESPONSE")
+    picker.select_option(two["productId"])
+    expect(page.get_by_text("لا توجد سجلات أصول مرتبطة بهذا المنتج.",exact=True)).to_be_visible()
+    print("PASS reassignment visible in downstream consumer without stale names")
     assert not errors, errors
     print("PASS no browser exceptions; real backend requests:",len(calls))
     browser.close()

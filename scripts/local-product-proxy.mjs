@@ -76,7 +76,8 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
           if (!safeProductPath(url)) return reject(res, 404)
           if (assetsRoute.test(url)) {
             const detail = url.split('?')[0].split('/').length === 5
-            if (req.method !== 'GET' && (req.method !== 'POST' || detail)) return reject(res, 405)
+            const methods = detail ? ['GET', 'PUT'] : ['GET', 'POST']
+            if (!methods.includes(req.method)) return reject(res, 405)
           }
           next()
         })

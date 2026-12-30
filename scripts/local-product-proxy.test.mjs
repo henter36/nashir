@@ -52,11 +52,13 @@ test('proxy rejects unrelated routes, encoded path escapes and nonlocal origins/
   assert.equal(invoke(path, { headers: { 'sec-fetch-site': 'cross-site' } }).status, 403)
 })
 
-test('asset proxy exposes exactly collection GET/POST and detail GET', () => {
+test('asset proxy exposes exactly collection GET/POST and detail GET/PUT', () => {
   assert.equal(invoke('/workspaces/a/assets?limit=50').next, true)
   assert.equal(invoke('/workspaces/a/assets', { method: 'POST' }).next, true)
   assert.equal(invoke('/workspaces/a/assets/id').next, true)
-  for (const method of ['PUT', 'PATCH', 'DELETE', 'HEAD']) assert.equal(invoke('/workspaces/a/assets/id', { method }).status, 405)
+  assert.equal(invoke('/workspaces/a/assets/id', { method: 'PUT' }).next, true)
+  assert.equal(invoke('/workspaces/a/assets', { method: 'PUT' }).status, 405)
+  for (const method of ['PATCH', 'DELETE', 'HEAD']) assert.equal(invoke('/workspaces/a/assets/id', { method }).status, 405)
   assert.equal(invoke('/workspaces/a/assets/id', { method: 'POST' }).status, 405)
   assert.equal(invoke('/workspaces/a/assets/id/link-product', { method: 'POST' }).status, 404)
   assert.equal(invoke('/workspaces/a/assets/id%2Fapprove').status, 404)
