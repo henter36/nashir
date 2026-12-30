@@ -54,6 +54,12 @@ describe("asset local route registration", () => {
       expect(
         app.hasRoute({ method: "POST", url: "/workspaces/:workspaceId/assets" })
       ).toBe(false);
+      expect(
+        app.hasRoute({
+          method: "PUT",
+          url: "/workspaces/:workspaceId/assets/:assetId"
+        })
+      ).toBe(false);
     } finally {
       await app.close();
     }
@@ -412,9 +418,184 @@ describeDb("asset local HTTP contract with PostgreSQL", () => {
       );
     }
   });
-  it("does not expose mutation, link, rights or implicit HEAD endpoints", async () => {
+  function update(
+    assetId: string,
+    payload: unknown,
+    overrides: Partial<InjectOptions> = {}
+  ) {
+    return request({
+      method: "PUT",
+      url: A + "/" + assetId,
+      payload: payload as InjectOptions["payload"],
+      ...overrides,
+      headers: Object.fromEntries(
+        Object.entries({ "if-match": '"1"', ...overrides.headers }).filter(
+          ([, value]) => value !== undefined
+        )
+      )
+    });
+  }
+
+  it("updates metadata with canonical version and product identity, preserves omitted values", async () => {
+    const created = await create();
+    const id = created.body.data.assetId;
+    await pool.query(
+      "INSERT INTO products (product_id,workspace_id,name) VALUES ('product-a2','workspace-a','Canonical A')"
+    );
+    const result = await update(id, {
+      name: "Edited",
+      linkedProductId: "product-a2",
+      linkedName: "forged",
+      quality: "high"
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({
+      ...created.body,
+      data: {
+        ...created.body.data,
+        name: "Edited",
+        linkedProductId: "product-a2",
+        linkedName: "Canonical A",
+        quality: "high",
+        version: "2",
+        updatedAt: expect.any(String)
+      }
+    });
+    expect(await request({ method: "GET", url: A + "/" + id })).toEqual(result);
+    await expectError(
+      await update(id, { name: "Stale" }),
+      409,
+      "conflict.version_mismatch"
+    );
+    const next = await update(
+      id,
+      { rightsStatus: "unknown", status: "archived" },
+      { headers: { "if-match": undefined, "x-resource-version": "2" } }
+    );
+    expect(next.status).toBe(200);
+    expect(next.body.data).toMatchObject({
+      rightsStatus: "unknown",
+      status: "archived",
+      version: "3",
+      usageRights: "owned",
+      linkedProductId: "product-a2"
+    });
+    expect(await create()).toEqual(created);
+    expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(3);
+  });
+  it("requires an exact version and rejects invalid metadata without writing", async () => {
+    const created = await create();
+    const id = created.body.data.assetId;
+    for (const token of ["", "*", 'W/"1"', "1,2", "-1", "2147483648"]) {
+      await expectError(
+        await update(id, { name: "No" }, { headers: { "if-match": token } }),
+        400,
+        "validation.failed"
+      );
+    }
+    for (const h of [
+      { "if-match": undefined },
+      { "if-match": '"1"', "x-resource-version": "2" }
+    ]) {
+      await expectError(
+        await update(id, { name: "No" }, { headers: h }),
+        400,
+        "validation.failed"
+      );
+    }
+    for (const patch of [
+      {},
+      { linkedName: "hint" },
+      { linkedProductId: null },
+      { rightsStatus: "approved" },
+      { rightsStatus: "rejected" },
+      { workspaceId: "workspace-b" },
+      { version: "9" },
+      { url: "https://user:pass@example.invalid" }
+    ]) {
+      await expectError(await update(id, patch), 422, "validation.failed");
+    }
+    await expectError(
+      await update(
+        id,
+        { name: "No" },
+        { url: A + "/" + id + "?workspaceId=workspace-b" }
+      ),
+      400,
+      "validation.failed"
+    );
+    expect(await request({ method: "GET", url: A + "/" + id })).toEqual({
+      status: 200,
+      body: created.body
+    });
+    expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(1);
+  });
+  it("authorizes edits before parsing, never discloses foreign assets or product references", async () => {
+    const a = await create();
+    const b = await create({
+      url: B,
+      headers: { "x-nashir-local-workspaces": "workspace-b" },
+      payload: { ...body, linkedProductId: "product-b" }
+    });
+    const id = a.body.data.assetId;
+    await expectError(
+      await update(id, "{invalid", {
+        headers: {
+          "x-nashir-granted-permissions": READ,
+          "content-type": "application/json"
+        }
+      }),
+      403,
+      "permission.denied"
+    );
+    await expectError(
+      await update(
+        id,
+        { name: "Denied" },
+        { headers: { "x-nashir-local-actor-id": "" } }
+      ),
+      401,
+      "permission.denied"
+    );
+    await expectError(
+      await update(
+        id,
+        { name: "Denied" },
+        { headers: { "x-nashir-local-workspaces": "workspace-b" } }
+      ),
+      404,
+      "workspace.not_found"
+    );
+    const foreign = await update(b.body.data.assetId, { name: "Denied" });
+    expect(foreign).toEqual(await update("missing", { name: "Denied" }));
+    await expectError(foreign, 404, "resource.not_found");
+    const foreignProduct = await update(id, { linkedProductId: "product-b" });
+    expect(foreignProduct).toEqual(
+      await update(id, { linkedProductId: "missing" })
+    );
+    await expectError(foreignProduct, 404, "resource.not_found");
+    const valid = await update(
+      id,
+      { name: "Allowed" },
+      { headers: { "x-nashir-granted-permissions": MANAGE } }
+    );
+    expect(valid.status).toBe(200);
+    expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(3);
+  });
+  it("concurrent HTTP updates produce exactly one conflict and one write", async () => {
+    const created = await create();
+    const id = created.body.data.assetId;
+    const result = await Promise.all([
+      update(id, { name: "First" }),
+      update(id, { name: "Second" })
+    ]);
+    expect(result.map((r) => r.status).sort()).toEqual([200, 409]);
+    const winner = result.find((r) => r.status === 200);
+    expect(await request({ method: "GET", url: A + "/" + id })).toEqual(winner);
+    expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(2);
+  });
+  it("does not expose separate link, rights or implicit HEAD endpoints", async () => {
     for (const [method, url] of [
-      ["PUT", "/workspaces/:workspaceId/assets/:assetId"],
       ["POST", "/workspaces/:workspaceId/assets/:assetId/link-product"],
       ["POST", "/workspaces/:workspaceId/assets/:assetId/approve"],
       ["HEAD", "/workspaces/:workspaceId/assets"]

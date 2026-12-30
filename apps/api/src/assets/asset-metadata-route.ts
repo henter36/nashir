@@ -6,6 +6,7 @@ import type {
 } from "fastify";
 import { createHttpErrorResponse } from "../error-model.js";
 import { evaluatePermissionGuard } from "../permission-guard.js";
+import { parseAssetExpectedVersion } from "./asset-metadata-input.js";
 import type { AssetMetadataRepository } from "./asset-metadata-repository.js";
 
 const PATH = "/workspaces/:workspaceId/assets";
@@ -205,6 +206,53 @@ export const assetMetadataPlugin: FastifyPluginCallback<Options> = (
             409,
             "IDEMPOTENCY_CONFLICT",
             "Idempotent request conflict."
+          );
+      }
+    }
+  );
+  app.put<{ Params: Params; Body: unknown }>(
+    PATH + "/:assetId",
+    writeOptions,
+    async (request, reply) => {
+      const id = request.params.assetId;
+      if (Object.keys(request.query as Record<string, unknown>).length)
+        return badRequest(request, reply);
+      if (!id || id.includes("\u0000")) return notFound(request, reply);
+      const expectedVersion = parseAssetExpectedVersion(
+        request.headers["if-match"],
+        request.headers["x-resource-version"],
+        request.raw.rawHeaders
+      );
+      if (expectedVersion === null) return badRequest(request, reply);
+      const ctx = request.requestContext!;
+      const result = await repository.updateMetadata({
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.actorId,
+        assetId: id,
+        expectedVersion,
+        body: request.body,
+        correlationId: request.correlationId
+      });
+      switch (result.outcome) {
+        case "updated":
+          return reply.code(200).send(result.asset);
+        case "invalid_input":
+          return sendError(
+            request,
+            reply,
+            422,
+            "VALIDATION_FAILED",
+            "Invalid asset metadata."
+          );
+        case "not_found":
+          return notFound(request, reply);
+        case "conflict":
+          return sendError(
+            request,
+            reply,
+            409,
+            "VERSION_CONFLICT",
+            "Version conflict."
           );
       }
     }

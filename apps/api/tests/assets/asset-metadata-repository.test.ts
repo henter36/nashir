@@ -9,7 +9,11 @@ import {
   expect,
   it
 } from "vitest";
-import { parseAssetCreateInput } from "../../src/assets/asset-metadata-input.js";
+import {
+  parseAssetCreateInput,
+  parseAssetUpdateInput,
+  parseAssetExpectedVersion
+} from "../../src/assets/asset-metadata-input.js";
 import { AssetMetadataRepository } from "../../src/assets/asset-metadata-repository.js";
 import { summarizeAssetMetadata } from "../../src/assets/asset-evidence.js";
 import { StoreStrategicPlanRepository } from "../../src/store-strategy/store-strategy-repository.js";
@@ -53,6 +57,81 @@ describe("asset metadata input", () => {
     { source: "x\u0000y" }
   ])("rejects unsafe or noncontract input: %j", (patch) => {
     expect(parseAssetCreateInput({ ...body, ...patch })).toBeNull();
+  });
+});
+
+describe("asset update validation", () => {
+  it("preserves omitted create defaults and ignores a display hint", () => {
+    expect(
+      parseAssetUpdateInput({ name: "Updated", linkedName: "fake" })
+    ).toEqual({ name: "Updated" });
+    expect(
+      parseAssetUpdateInput({
+        status: "archived",
+        usageRights: "licensed",
+        rightsStatus: "unknown"
+      })
+    ).toEqual({
+      status: "archived",
+      usageRights: "licensed",
+      rightsStatus: "unknown"
+    });
+  });
+  it.each([
+    {},
+    { linkedName: "hint only" },
+    { linkedProductId: null },
+    { linkedProductId: "" },
+    { workspaceId: "other" },
+    { assetId: "fake" },
+    { version: "2" },
+    { rightsStatus: "approved" },
+    { rightsStatus: "rejected" },
+    { rightsStatus: null },
+    { name: " " },
+    { url: null },
+    { previewUrl: "https://user:pw@example.invalid/a" },
+    { quality: "x\u0000y" },
+    [],
+    null
+  ])("rejects invalid or non-writable metadata: %j", (payload) => {
+    expect(parseAssetUpdateInput(payload)).toBeNull();
+  });
+  it.each([
+    ["1", undefined, 1],
+    ['"2"', undefined, 2],
+    [undefined, "3", 3],
+    ['"4"', "4", 4],
+    [undefined, undefined, null],
+    ["*", undefined, null],
+    ['W/"1"', undefined, null],
+    ["1, 2", undefined, null],
+    ["1", "2", null],
+    ["0", undefined, null],
+    ["01", undefined, null],
+    ["2147483648", undefined, null],
+    [undefined, '"1"', null],
+    [["1", "1"], undefined, null]
+  ])("validates exact version tokens (%j, %j)", (match, version, expected) => {
+    expect(parseAssetExpectedVersion(match, version, [])).toBe(expected);
+  });
+  it("rejects duplicate headers even when the values agree", () => {
+    expect(
+      parseAssetExpectedVersion("1", undefined, [
+        "If-Match",
+        "1",
+        "if-match",
+        "1"
+      ])
+    ).toBeNull();
+    expect(
+      parseAssetExpectedVersion(undefined, "1", [
+        "X-Resource-Version",
+        "1",
+        "x-resource-version",
+        "1"
+      ])
+    ).toBeNull();
   });
 });
 
@@ -180,6 +259,159 @@ describeDb("asset metadata persistence", () => {
     expect((await pool.query("SELECT * FROM assets")).rowCount).toBe(3);
     expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(3);
   });
+  const updateParams = {
+    workspaceId: "workspace-a",
+    actorId: "actor-a",
+    expectedVersion: 1
+  };
+  it("updates canonical metadata and product link atomically, preserves omitted fields and create replay", async () => {
+    const original = await create({
+      body: {
+        ...body,
+        linkedProductId: "a1",
+        url: "https://example.invalid/private",
+        status: "active",
+        usageRights: "owned",
+        rightsStatus: "unknown"
+      }
+    });
+    await pool.query(
+      "INSERT INTO products (product_id,workspace_id,name) VALUES ('a2','workspace-a','Canonical name')"
+    );
+    const result = await repo.updateMetadata({
+      ...updateParams,
+      assetId: original.data.assetId,
+      correlationId: "asset-edit-test",
+      body: {
+        name: "Changed asset",
+        linkedProductId: "a2",
+        linkedName: "forged"
+      }
+    });
+    expect(result.outcome).toBe("updated");
+    if (result.outcome !== "updated") throw new Error("Expected edit");
+    expect(result.asset.data).toEqual({
+      ...original.data,
+      name: "Changed asset",
+      linkedProductId: "a2",
+      linkedName: "Canonical name",
+      version: "2",
+      updatedAt: expect.any(String)
+    });
+    expect(result.asset.warnings).toEqual(original.warnings);
+    expect(await repo.getAsset("workspace-a", original.data.assetId)).toEqual(
+      result.asset
+    );
+    expect(
+      await create({
+        body: {
+          ...body,
+          linkedProductId: "a1",
+          url: "https://example.invalid/private",
+          status: "active",
+          usageRights: "owned",
+          rightsStatus: "unknown"
+        }
+      })
+    ).toEqual(original);
+    const audit = (
+      await pool.query(
+        "SELECT * FROM audit_events WHERE action_name = 'asset.metadata_updated'"
+      )
+    ).rows;
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      request_id: "asset-edit-test",
+      workspace_id: "workspace-a",
+      actor_id: "actor-a",
+      before_state: {
+        version: "1",
+        linkedProductId: "a1",
+        status: "active",
+        rightsStatus: "unknown"
+      },
+      after_state: {
+        version: "2",
+        linkedProductId: "a2",
+        status: "active",
+        rightsStatus: "unknown",
+        updatedFields: ["name", "linkedProductId"]
+      }
+    });
+    expect(JSON.stringify(audit)).not.toMatch(
+      /private|Canonical name|Changed asset|forged/
+    );
+  });
+  it("one of two concurrent edits succeeds, stale retry never mutates or audits again", async () => {
+    const original = await create();
+    const request = { ...updateParams, assetId: original.data.assetId };
+    const results = await Promise.all([
+      repo.updateMetadata({ ...request, body: { name: "A wins" } }),
+      repo.updateMetadata({ ...request, body: { name: "B wins" } })
+    ]);
+    expect(results.map((r) => r.outcome).sort()).toEqual([
+      "conflict",
+      "updated"
+    ]);
+    const winner = results.find((r) => r.outcome === "updated");
+    if (!winner) throw new Error("Missing winner");
+    expect(await repo.getAsset("workspace-a", original.data.assetId)).toEqual(
+      winner.asset
+    );
+    expect(
+      await repo.updateMetadata({
+        ...request,
+        body: { name: winner.asset.data.name }
+      })
+    ).toEqual({ outcome: "conflict" });
+    expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(2);
+  });
+  it("rejects foreign or missing assets/products without mutation or disclosure and rolls back audit failure", async () => {
+    const original = await create();
+    const foreign = await create({ workspaceId: "workspace-b" });
+    const request = { ...updateParams, assetId: original.data.assetId };
+    for (const linkedProductId of ["b1", "missing"]) {
+      expect(
+        await repo.updateMetadata({ ...request, body: { linkedProductId } })
+      ).toEqual({ outcome: "not_found" });
+    }
+    for (const assetId of [foreign.data.assetId, "missing"]) {
+      expect(
+        await repo.updateMetadata({
+          ...request,
+          assetId,
+          body: { name: "Forbidden" }
+        })
+      ).toEqual({ outcome: "not_found" });
+    }
+    await pool.query(
+      "ALTER TABLE audit_events ADD CONSTRAINT test_asset_update_audit_fail CHECK (action_name <> 'asset.metadata_updated')"
+    );
+    try {
+      await expect(
+        repo.updateMetadata({
+          ...request,
+          body: { name: "Will roll back", linkedProductId: "a1" }
+        })
+      ).rejects.toThrow(/check constraint/);
+      expect(await repo.getAsset("workspace-a", original.data.assetId)).toEqual(
+        original
+      );
+      expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(2);
+    } finally {
+      await pool.query(
+        "ALTER TABLE audit_events DROP CONSTRAINT test_asset_update_audit_fail"
+      );
+    }
+    expect(
+      (
+        await repo.updateMetadata({
+          ...request,
+          body: { name: "Valid after rollback", linkedProductId: "a1" }
+        })
+      ).outcome
+    ).toBe("updated");
+  });
   it("enforces foreign keys, paired product identity and unreviewed rights at database boundary", async () => {
     await expect(
       pool.query(
@@ -302,7 +534,7 @@ describeDb("asset metadata persistence", () => {
     const first = await strategy.createIdempotentDraft(draftParams);
     if (first.outcome !== "created") throw new Error("Expected initial draft");
     expect(first.draft.data.diagnosis.assetReadiness).toContain("0 سجلًا");
-    await create({
+    const activeAsset = await create({
       body: {
         ...body,
         status: "active",
@@ -332,5 +564,30 @@ describeDb("asset metadata persistence", () => {
     ).toEqual(first.draft);
     expect(await strategy.createIdempotentDraft(draftParams)).toEqual(first);
     expect(JSON.stringify(latest)).not.toContain("example.invalid");
+    const edited = await repo.updateMetadata({
+      ...updateParams,
+      assetId: activeAsset.data.assetId,
+      body: { status: "archived", linkedProductId: "a1" }
+    });
+    expect(edited.outcome).toBe("updated");
+    const afterEdit = await strategy.createIdempotentDraft({
+      ...draftParams,
+      idempotencyKey: "draft-key-3"
+    });
+    if (afterEdit.outcome !== "created")
+      throw new Error("Expected edited-source draft");
+    expect(afterEdit.draft.data.diagnosis.assetReadiness).toContain("0 نشطًا");
+    expect(afterEdit.draft.reviewEvidence.missingRequiredInputs).toContain(
+      "asset_library"
+    );
+    expect(
+      await strategy.getDraft("workspace-a", latest.draft.data.planId)
+    ).toEqual(latest.draft);
+    expect(
+      await strategy.createIdempotentDraft({
+        ...draftParams,
+        idempotencyKey: "draft-key-2"
+      })
+    ).toEqual(latest);
   });
 });
