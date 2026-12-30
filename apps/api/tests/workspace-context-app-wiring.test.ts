@@ -6,10 +6,16 @@ import type { AuthConfig } from "../src/auth-config.js";
 import { buildApp, type BuildAppOptions } from "../src/app.js";
 import type { JwksGetKey } from "../src/auth-guard.js";
 import { WORKSPACE_ID_HEADER } from "../src/request-context.js";
-import type {
-  WorkspaceMembershipResolver,
-  WorkspaceMembershipResolverInput,
-  WorkspaceMembershipResolverResult
+import {
+  createLocalE2eAuthGuardHook,
+  createLocalE2eWorkspaceMembershipResolver
+} from "../src/local-e2e-auth.js";
+import {
+  getVerifiedWorkspaceMembershipRole,
+  type WorkspaceRole,
+  type WorkspaceMembershipResolver,
+  type WorkspaceMembershipResolverInput,
+  type WorkspaceMembershipResolverResult
 } from "../src/workspace-context-guard.js";
 
 const kid = "workspace-app-wiring-key";
@@ -46,8 +52,8 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-async function token(): Promise<string> {
-  return new SignJWT({ sub: actorId })
+async function token(claims: Record<string, unknown> = {}): Promise<string> {
+  return new SignJWT({ ...claims, sub: actorId })
     .setProtectedHeader({ alg: "RS256", kid })
     .setIssuedAt()
     .setIssuer(issuer)
@@ -208,5 +214,134 @@ describe("workspace context app wiring", () => {
       workspaceId: "workspace-from-header",
       actorId: "actor-from-header"
     });
+  });
+});
+
+describe("trusted membership role propagation through actual Fastify wiring", () => {
+  it("ignores signed token role claims and never publishes role evidence in the harness response", async () => {
+    let observed: WorkspaceRole | undefined;
+    const app = guarded(() => ({ outcome: "member", role: "reviewer" }));
+    app.addHook("onSend", (request, _reply, payload, done) => {
+      observed = getVerifiedWorkspaceMembershipRole(request);
+      done(null, payload);
+    });
+    const bearer = await token({ roles: ["owner"], role: "owner" });
+    const response = await app.inject({
+      method: "GET",
+      url: harnessPath + "?role=owner",
+      headers: { authorization: `Bearer ${bearer}`, "x-nashir-role": "owner" }
+    });
+    expect(response.statusCode).toBe(200);
+    expect(observed).toBe("reviewer");
+    expect(response.json().requestContext).toEqual({
+      actorId,
+      workspaceId: routeWorkspaceId
+    });
+    expect(response.body).not.toContain("reviewer");
+  });
+
+  it("keeps ordinary header-driven local E2E membership roleless", async () => {
+    let observed: WorkspaceRole | undefined = "owner";
+    const app = appWith({
+      enableInternalHarnessRoutes: true,
+      localE2eAuthGuardHook: createLocalE2eAuthGuardHook(),
+      workspaceMembershipResolver: createLocalE2eWorkspaceMembershipResolver()
+    });
+    app.addHook("onSend", (request, _reply, payload, done) => {
+      observed = getVerifiedWorkspaceMembershipRole(request);
+      done(null, payload);
+    });
+    const response = await app.inject({
+      method: "GET",
+      url: harnessPath,
+      headers: {
+        "x-nashir-local-actor-id": "actor-local",
+        "x-nashir-local-workspaces": routeWorkspaceId,
+        "x-nashir-local-role": "owner",
+        "x-nashir-granted-permissions": "nashir.store_strategy.approve"
+      }
+    });
+    expect(response.statusCode).toBe(200);
+    expect(observed).toBeUndefined();
+  });
+
+  it("binds evidence to the correct actor and workspace during concurrent loopback HTTP requests", async () => {
+    // Server-provided fixture, not a configurable request header or production resolver.
+    const app = appWith({
+      enableInternalHarnessRoutes: true,
+      localE2eAuthGuardHook: createLocalE2eAuthGuardHook(),
+      workspaceMembershipResolver: async ({ actorId: actor, workspaceId }) => {
+        await Promise.resolve();
+        if (actor === "actor-a" && workspaceId === "workspace-a")
+          return { outcome: "member", role: "owner" };
+        if (actor === "actor-a" && workspaceId === "workspace-b")
+          return { outcome: "member", role: "reviewer" };
+        if (actor === "actor-b" && workspaceId === "workspace-a")
+          return { outcome: "member", role: "viewer" };
+        return { outcome: "not_member" };
+      }
+    });
+    const observed = new Map<string, WorkspaceRole | undefined>();
+    app.addHook("onSend", (request, _reply, payload, done) => {
+      observed.set(
+        request.correlationId!,
+        getVerifiedWorkspaceMembershipRole(request)
+      );
+      done(null, payload);
+    });
+    const address = await app.listen({ host: "127.0.0.1", port: 0 });
+    const cases = [
+      {
+        actor: "actor-a",
+        workspace: "workspace-a",
+        status: 200,
+        role: "owner"
+      },
+      {
+        actor: "actor-a",
+        workspace: "workspace-b",
+        status: 200,
+        role: "reviewer"
+      },
+      {
+        actor: "actor-b",
+        workspace: "workspace-a",
+        status: 200,
+        role: "viewer"
+      },
+      {
+        actor: "actor-b",
+        workspace: "workspace-b",
+        status: 404,
+        role: undefined
+      }
+    ] as const;
+    await Promise.all(
+      cases.map(async ({ actor, workspace, status, role }, index) => {
+        const correlation = `role-test-${index}`;
+        const response = await fetch(
+          `${address}/internal/workspace-route-harness/${workspace}`,
+          {
+            headers: {
+              "x-nashir-local-actor-id": actor,
+              "x-nashir-local-workspaces": "workspace-a,workspace-b",
+              "x-nashir-local-role": "owner",
+              "x-nashir-granted-permissions": "nashir.store_strategy.approve",
+              "x-nashir-correlation-id": correlation
+            }
+          }
+        );
+        expect(response.status).toBe(status);
+        const body = await response.json();
+        expect(observed.has(correlation)).toBe(true);
+        expect(observed.get(correlation)).toBe(role);
+        if (status === 200)
+          expect(body.requestContext).toEqual({
+            actorId: actor,
+            workspaceId: workspace
+          });
+        else expect(body.errorCode).toBe("workspace.not_found");
+      })
+    );
   });
 });

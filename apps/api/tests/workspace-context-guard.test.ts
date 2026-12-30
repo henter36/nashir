@@ -3,8 +3,10 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 
 import {
   createWorkspaceContextGuardHook,
+  getVerifiedWorkspaceMembershipRole,
   type WorkspaceMembershipResolver,
-  type WorkspaceMembershipResolverInput
+  type WorkspaceMembershipResolverInput,
+  type WorkspaceMembershipResolverResult
 } from "../src/workspace-context-guard.js";
 import { WORKSPACE_ID_HEADER } from "../src/request-context.js";
 import type {
@@ -325,5 +327,136 @@ describe("workspaceContextGuard — resolved request context", () => {
     expect(request.requestContext).not.toHaveProperty("permissions");
     expect(request.requestContext).not.toHaveProperty("roles");
     expect(request.requestContext).not.toHaveProperty("grantedPermissions");
+  });
+});
+
+describe("verified workspace membership role evidence", () => {
+  it.each([
+    "owner",
+    "admin",
+    "editor",
+    "reviewer",
+    "publisher",
+    "analyst",
+    "viewer"
+  ] as const)(
+    "retains approved resolver role %s internally without adding it to request context",
+    async (role) => {
+      const { request, reply } = await runGuard({
+        verifiedIdentityContext: verifiedIdentity(),
+        params: validWorkspaceParams(),
+        resolver: () => ({ outcome: "member", role })
+      });
+      expect(reply.statusCode).toBe(200);
+      expect(getVerifiedWorkspaceMembershipRole(request)).toBe(role);
+      expect(request.requestContext).toEqual({
+        actorId: TEST_ACTOR_ID,
+        workspaceId: TEST_WORKSPACE_ID
+      });
+    }
+  );
+
+  it("does not derive a role from untrusted context, headers, body, query or grants", async () => {
+    const { request, reply } = await runGuard({
+      verifiedIdentityContext: {
+        actorId: TEST_ACTOR_ID,
+        role: "owner",
+        roles: ["owner"]
+      },
+      params: validWorkspaceParams(),
+      headers: {
+        "x-nashir-role": "owner",
+        "x-nashir-local-role": "owner",
+        "x-nashir-granted-permissions": "nashir.store_strategy.approve"
+      },
+      body: { role: "owner" },
+      query: { role: "owner" }
+    });
+    expect(reply.statusCode).toBe(200);
+    expect(getVerifiedWorkspaceMembershipRole(request)).toBeUndefined();
+  });
+
+  it.each([
+    null,
+    undefined,
+    {},
+    { outcome: "invalid" },
+    { outcome: "member", role: "OWNER" },
+    { outcome: "member", role: null },
+    { outcome: "member", role: ["owner"] }
+  ])("rejects malformed or unknown resolver evidence", async (result) => {
+    const { request, reply } = await runGuard({
+      verifiedIdentityContext: verifiedIdentity(),
+      params: validWorkspaceParams(),
+      resolver: () => result as WorkspaceMembershipResolverResult
+    });
+    expect(reply.statusCode).toBe(503);
+    expect(request.requestContext).toBeUndefined();
+    expect(getVerifiedWorkspaceMembershipRole(request)).toBeUndefined();
+    expect(reply.payload).toMatchObject({ errorCode: "service.unavailable" });
+  });
+
+  it.each(["not_member", "workspace_not_found", "unavailable"] as const)(
+    "cannot retain role evidence from a denied outcome %s",
+    async (outcome) => {
+      const { request, reply } = await runGuard({
+        verifiedIdentityContext: verifiedIdentity(),
+        params: validWorkspaceParams(),
+        resolver: () =>
+          ({ outcome, role: "owner" }) as WorkspaceMembershipResolverResult
+      });
+      expect(reply.statusCode).toBe(outcome === "unavailable" ? 503 : 404);
+      expect(getVerifiedWorkspaceMembershipRole(request)).toBeUndefined();
+    }
+  );
+
+  it.each([
+    "identity",
+    "route",
+    "contextActor",
+    "contextWorkspace",
+    "contextAbsent"
+  ] as const)("rejects evidence when the bound %s changes", async (changed) => {
+    const { request } = await runGuard({
+      verifiedIdentityContext: verifiedIdentity(),
+      params: validWorkspaceParams(),
+      resolver: () => ({ outcome: "member", role: "owner" })
+    });
+    expect(getVerifiedWorkspaceMembershipRole(request)).toBe("owner");
+    if (changed === "identity")
+      request.verifiedIdentityContext = verifiedIdentity("other");
+    if (changed === "route") request.params = validWorkspaceParams("other");
+    if (changed === "contextActor") request.requestContext!.actorId = "other";
+    if (changed === "contextWorkspace")
+      request.requestContext!.workspaceId = "other";
+    if (changed === "contextAbsent") request.requestContext = undefined;
+    expect(getVerifiedWorkspaceMembershipRole(request)).toBeUndefined();
+  });
+
+  it("clears the old proof if a later membership check fails or has no role", async () => {
+    let result: WorkspaceMembershipResolverResult = {
+      outcome: "member",
+      role: "owner"
+    };
+    const request = createRequest({
+      verifiedIdentityContext: verifiedIdentity(),
+      params: validWorkspaceParams()
+    });
+    const guard = createWorkspaceContextGuardHook({
+      resolveMembership: () => result
+    });
+    await guard(request, createReply() as unknown as FastifyReply);
+    expect(getVerifiedWorkspaceMembershipRole(request)).toBe("owner");
+    result = { outcome: "member" };
+    await guard(request, createReply() as unknown as FastifyReply);
+    expect(getVerifiedWorkspaceMembershipRole(request)).toBeUndefined();
+    result = { outcome: "member", role: "admin" };
+    await guard(request, createReply() as unknown as FastifyReply);
+    expect(getVerifiedWorkspaceMembershipRole(request)).toBe("admin");
+    result = { outcome: "not_member" };
+    const reply = createReply();
+    await guard(request, reply as unknown as FastifyReply);
+    expect(reply.statusCode).toBe(404);
+    expect(getVerifiedWorkspaceMembershipRole(request)).toBeUndefined();
   });
 });

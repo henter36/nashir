@@ -11,8 +11,23 @@ export interface WorkspaceMembershipResolverInput {
   workspaceId: string;
 }
 
+// Exact V1 role identifiers from the existing RBAC authority. A resolver
+// without authoritative role data may still verify ordinary membership, but
+// it must not invent a role from permissions or request-controlled values.
+const WORKSPACE_ROLES = [
+  "owner",
+  "admin",
+  "editor",
+  "reviewer",
+  "publisher",
+  "analyst",
+  "viewer"
+] as const;
+
+export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
+
 export type WorkspaceMembershipResolverResult =
-  | { outcome: "member" }
+  | { outcome: "member"; role?: WorkspaceRole }
   | { outcome: "workspace_not_found" }
   | { outcome: "not_member" }
   | { outcome: "unavailable" };
@@ -33,6 +48,50 @@ type WorkspaceContextGuardRequest = FastifyRequest & {
   requestContext?: FullyResolvedRequestContext;
   correlationId?: string;
 };
+
+interface VerifiedWorkspaceRoleEvidence {
+  actorId: string;
+  workspaceId: string;
+  workspaceIdParamName: string;
+  role: WorkspaceRole;
+}
+
+// Only the membership guard can create role evidence. Keeping it outside the
+// serializable request context also prevents permission enrichment, transitional
+// headers, or response DTOs from accidentally granting or disclosing a role.
+const verifiedWorkspaceRoles = new WeakMap<
+  FastifyRequest,
+  VerifiedWorkspaceRoleEvidence
+>();
+
+function isWorkspaceRole(value: unknown): value is WorkspaceRole {
+  return WORKSPACE_ROLES.some((role) => role === value);
+}
+
+export function getVerifiedWorkspaceMembershipRole(
+  request: FastifyRequest
+): WorkspaceRole | undefined {
+  const evidence = verifiedWorkspaceRoles.get(request);
+  if (!evidence) return undefined;
+
+  const typedRequest = request as WorkspaceContextGuardRequest;
+  const identity = resolveVerifiedIdentity(typedRequest);
+  const workspace = resolveWorkspaceIdFromRouteParams(
+    request,
+    evidence.workspaceIdParamName
+  );
+  if (
+    !identity.ok ||
+    !workspace.ok ||
+    identity.identity.actorId !== evidence.actorId ||
+    workspace.workspaceId !== evidence.workspaceId ||
+    typedRequest.requestContext?.actorId !== evidence.actorId ||
+    typedRequest.requestContext.workspaceId !== evidence.workspaceId
+  ) {
+    return undefined;
+  }
+  return evidence.role;
+}
 
 const DEFAULT_WORKSPACE_ID_PARAM = "workspaceId";
 const SAFE_WORKSPACE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -125,6 +184,7 @@ export function createWorkspaceContextGuardHook(
     request: FastifyRequest,
     reply: FastifyReply
   ): Promise<void> {
+    verifiedWorkspaceRoles.delete(request);
     const typedRequest = request as WorkspaceContextGuardRequest;
     const correlationId = typedRequest.correlationId;
 
@@ -185,20 +245,9 @@ export function createWorkspaceContextGuardHook(
       return;
     }
 
-    if (membershipResult.outcome === "unavailable") {
-      sendError(
-        reply,
-        503,
-        "WORKSPACE_MEMBERSHIP_UNAVAILABLE",
-        "Workspace membership lookup is unavailable.",
-        correlationId
-      );
-      return;
-    }
-
     if (
-      membershipResult.outcome === "workspace_not_found" ||
-      membershipResult.outcome === "not_member"
+      membershipResult?.outcome === "workspace_not_found" ||
+      membershipResult?.outcome === "not_member"
     ) {
       sendError(
         reply,
@@ -210,9 +259,33 @@ export function createWorkspaceContextGuardHook(
       return;
     }
 
+    // Unknown/malformed resolver results are unavailable, never members.
+    if (
+      membershipResult?.outcome !== "member" ||
+      (membershipResult.role !== undefined &&
+        !isWorkspaceRole(membershipResult.role))
+    ) {
+      sendError(
+        reply,
+        503,
+        "WORKSPACE_MEMBERSHIP_UNAVAILABLE",
+        "Workspace membership lookup is unavailable.",
+        correlationId
+      );
+      return;
+    }
+
     typedRequest.requestContext = {
       actorId: identityResult.identity.actorId,
       workspaceId: workspaceIdResult.workspaceId
     };
+    if (membershipResult.role !== undefined) {
+      verifiedWorkspaceRoles.set(request, {
+        actorId: identityResult.identity.actorId,
+        workspaceId: workspaceIdResult.workspaceId,
+        workspaceIdParamName,
+        role: membershipResult.role
+      });
+    }
   };
 }
