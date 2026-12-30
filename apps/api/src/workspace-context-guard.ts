@@ -65,7 +65,7 @@ const verifiedWorkspaceRoles = new WeakMap<
 >();
 
 function isWorkspaceRole(value: unknown): value is WorkspaceRole {
-  return WORKSPACE_ROLES.some((role) => role === value);
+  return (WORKSPACE_ROLES as readonly unknown[]).includes(value);
 }
 
 export function getVerifiedWorkspaceMembershipRole(
