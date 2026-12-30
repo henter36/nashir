@@ -21,7 +21,7 @@ const string = v => typeof v === "string" && v.length > 0;
 const nullable = v => v === null || string(v);
 const dateTime = v => string(v) && Number.isFinite(Date.parse(v));
 const strings = v => Array.isArray(v) && v.every(string);
-const rows = (v, check) => Array.isArray(v) && v.every(check);
+const rows = (v, check) => Array.isArray(v) && v.every(item => check(item));
 const keysOnly = (v, keys) => object(v) && Object.keys(v).every(k => keys.includes(k));
 const currency = v => typeof v === "string" && Intl.supportedValuesOf("currency").includes(v);
 function range(v, min, max, money = false) {
@@ -49,13 +49,18 @@ function validSources(v) {
       ["merchant_declared", "canonical_service", "derived", "assumption"].includes(s.provenance))) &&
     v.length === 8 && new Set(v.map(s => s.source)).size === 8;
 }
+function validApprovalDate(v) {
+  if (v.status === "approved") return dateTime(v.approvedAt);
+  if (v.status === "archived") return v.approvedAt === null || dateTime(v.approvedAt);
+  return v.approvedAt === null;
+}
 function validPlan(v, workspaceId, planId) {
   return keysOnly(v, ["planId", "workspaceId", "storeProfileId", "version", "status", "diagnosis", ...LISTS,
     "productPriorities", "channelStrategy", "campaignSuggestions", "thirtySixtyNinetyPlan",
     "nextAction", "confidenceScores", "sourceInputsSummary", "generatedAt", "approvedAt"]) &&
     string(v.planId) && (!planId || v.planId === planId) && v.workspaceId === workspaceId && string(v.storeProfileId) &&
     Number.isSafeInteger(v.version) && v.version > 0 && ["draft", "ready_for_review", "approved", "archived"].includes(v.status) &&
-    dateTime(v.generatedAt) && (v.status === "approved" ? dateTime(v.approvedAt) : v.status === "archived" ? (v.approvedAt === null || dateTime(v.approvedAt)) : v.approvedAt === null) &&
+    dateTime(v.generatedAt) && validApprovalDate(v) &&
     keysOnly(v.diagnosis, DIAGNOSIS) && DIAGNOSIS.every(k => nullable(v.diagnosis[k])) &&
     LISTS.every(k => strings(v[k])) &&
     rows(v.productPriorities, p => keysOnly(p, ["productId", "reason"]) && string(p.productId) && string(p.reason)) &&

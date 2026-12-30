@@ -16,7 +16,7 @@ const initial = () => ({ asOf: "", businessGoal: "", budgetLower: "", budgetUppe
   aovLower: "", aovUpper: "", aovCurrency: "SAR", aovUnknown: false, conversionLower: "", conversionUpper: "", conversionUnknown: false,
   marginMode: "unspecified", marginLower: "", marginUpper: "" });
 function range(form, prefix, money) {
-  const read = v => v.trim() === "" ? NaN : Number(v);
+  const read = v => v.trim() === "" ? Number.NaN : Number(v);
   return { lower: read(form[prefix + "Lower"]), upper: read(form[prefix + "Upper"]), ...(money ? { currency: form[prefix + "Currency"].trim().toUpperCase() } : {}) };
 }
 function bodyFrom(form) {
@@ -55,7 +55,7 @@ function DatedInputsForm({ form, setForm, disabled, submit }) {
   </form>;
 }
 function TextList({ title, values }) {
-  return <div><h4>{title}</h4>{values.length ? <ul>{values.map((v, i) => <li key={i}>{v}</li>)}</ul> : <p className="live-store-meta">لا توجد توصيات مثبتة.</p>}</div>;
+  return <div><h4>{title}</h4>{values.length ? <ul>{[...new Set(values)].map(v => <li key={v}>{v}</li>)}</ul> : <p className="live-store-meta">لا توجد توصيات مثبتة.</p>}</div>;
 }
 function SafePlan({ value }) {
   const { data: p, applicability } = value;
@@ -103,7 +103,12 @@ function ReviewEvidence({ evidence }) {
 }
 async function readProjection(api, projection, id) {
   try { return { state: "ready", value: await api.read(projection, id) }; }
-  catch (e) { return { state: e.status === 404 ? "absent" : e.status === 403 ? "denied" : "failed", value: null, message: e.message }; }
+  catch (e) {
+    let state = "failed";
+    if (e.status === 404) state = "absent";
+    if (e.status === 403) state = "denied";
+    return { state, value: null, message: e.message };
+  }
 }
 export default function LiveStoreStrategy({ profile, profileState, profileChanged, catalogRevision }) {
   const [form, setForm] = useState(initial);
@@ -170,11 +175,11 @@ export default function LiveStoreStrategy({ profile, profileState, profileChange
     if (blocked || inFlight.current) return;
     const body = bodyFrom(form);
     if (!validDatedInputs(body)) { setNotice("راجع التاريخ والهدف والنطاقات والعملات؛ الحد الأدنى لا يتجاوز الأعلى."); return; }
-    perform({ action: "create", body, key: createIdempotencyKey() });
+    void perform({ action: "create", body, key: createIdempotencyKey() });
   }
   function transition(action) {
     if (action === "review" ? !toReview : !toApprove || confirmed !== approvalKey) return;
-    perform({ action, planId: r.data.planId, version: r.data.version, key: createIdempotencyKey() });
+    void perform({ action, planId: r.data.planId, version: r.data.version, key: createIdempotencyKey() });
   }
   return <section className="live-store-card strategy-card" aria-label="الخطة الاستراتيجية">
     <style>{`.strategy-card details{border-top:1px solid #e4e7df;padding:12px 0}.strategy-card summary{cursor:pointer;font-weight:700}.strategy-status{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.strategy-status span{background:#eef2eb;padding:5px 10px;border-radius:8px}.strategy-definitions{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.strategy-definitions div{padding:8px;border-radius:8px;background:#f7f8f4;overflow-wrap:anywhere}.strategy-definitions dt{font-weight:700}.strategy-definitions dd{margin:6px 0}.strategy-sources{list-style:none;padding:0}.strategy-sources li{display:grid;gap:4px;padding:8px;border-bottom:1px solid #e4e7df}.strategy-sources span{font-size:13px;color:#626c5d}.strategy-choice{display:flex;gap:8px;align-items:center;margin:12px 0}.strategy-section{border:1px solid #e4e7df;border-radius:16px;padding:16px;margin-top:12px}.strategy-card fieldset:disabled{opacity:.65}`}</style>

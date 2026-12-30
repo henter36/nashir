@@ -13,6 +13,8 @@ BASE_PERMISSIONS = (
 )
 MANAGE = BASE_PERMISSIONS + ",nashir.store_strategy.manage,nashir.store_strategy.approve"
 PRIVATE_GOAL = "PRIVATE_BROWSER_GOAL"
+CREATE_BUTTON = "إنشاء مسودة استراتيجية جديدة"
+APPROVE_BUTTON = "اعتماد الإصدار"
 PROFILE = {
     "storeName": "متجر اختبار", "storeType": "online", "businessCategory": "Retail",
     "salesChannels": [{"channel": "online_store"}], "preferredChannels": ["instagram"],
@@ -70,16 +72,16 @@ with sync_playwright() as p:
     def approved():
         return page.get_by_role("region", name="آخر خطة معتمدة", exact=True)
     nav()
-    expect(button("إنشاء مسودة استراتيجية جديدة")).to_be_enabled()
+    expect(button(CREATE_BUTTON)).to_be_enabled()
     field("تاريخ المدخلات").fill("2026-06-01")
     field("الهدف التجاري").fill(PRIVATE_GOAL)
     field("الميزانية التسويقية الشهرية المقدرة — الحد الأدنى").fill("100")
     field("الميزانية التسويقية الشهرية المقدرة — الحد الأعلى").fill("200")
     field("متوسط قيمة الطلب غير معلوم").check()
     field("معدل التحويل الحالي غير معلوم").check()
-    button("إنشاء مسودة استراتيجية جديدة").click()
+    button(CREATE_BUTTON).click()
     expect(button("إعادة محاولة الطلب نفسه")).to_be_enabled()
-    expect(button("إنشاء مسودة استراتيجية جديدة")).to_be_disabled()
+    expect(button(CREATE_BUTTON)).to_be_disabled()
     button("إعادة محاولة الطلب نفسه").click()
     expect(review().get_by_text("الإصدار 1 — مسودة", exact=True)).to_be_visible()
     assert len(creates) == 2 and creates[0] == creates[1] and creates[0][0]
@@ -87,10 +89,10 @@ with sync_playwright() as p:
     expect(button("إرسال الإصدار للمراجعة")).to_be_enabled()
     button("إرسال الإصدار للمراجعة").click()
     expect(review().get_by_text("الإصدار 1 — بانتظار الاعتماد", exact=True)).to_be_visible()
-    expect(button("اعتماد الإصدار")).to_be_disabled()
+    expect(button(APPROVE_BUTTON)).to_be_disabled()
     field("أؤكد مراجعة هذا الإصدار واعتماد خطة داخلية فقط.").check()
     with page.expect_response(lambda r: r.url.endswith("/approve") and r.request.method == "POST") as response:
-        button("اعتماد الإصدار").click()
+        button(APPROVE_BUTTON).click()
     assert response.value.status == 409
     expect(page.get_by_text("رفض الخادم الانتقال.", exact=False)).to_be_visible()
     # No role is simulated: another authenticated actor approves.
@@ -99,7 +101,7 @@ with sync_playwright() as p:
     expect(review().get_by_text("الإصدار 1 — بانتظار الاعتماد", exact=True)).to_be_visible()
     field("أؤكد مراجعة هذا الإصدار واعتماد خطة داخلية فقط.").check()
     with page.expect_response(lambda r: r.url.endswith("/approve") and r.request.method == "POST") as response:
-        button("اعتماد الإصدار").click()
+        button(APPROVE_BUTTON).click()
     assert response.value.status == 200
     assert response.value.json()["reviewEvidence"]["selfApproved"] is False
     expect(approved().get_by_text("الإصدار 1 — معتمدة", exact=True)).to_be_visible()
@@ -112,8 +114,8 @@ with sync_playwright() as p:
     expect(approved().get_by_text("الإصدار 1 — معتمدة", exact=True)).to_be_visible()
     expect(review().get_by_text("لا تملك الصلاحية المطلوبة لهذه العملية.", exact=True)).to_be_visible()
     assert PRIVATE_GOAL not in page.locator("body").inner_text()
-    expect(button("إنشاء مسودة استراتيجية جديدة")).to_have_count(0)
-    expect(button("اعتماد الإصدار")).to_have_count(0)
+    expect(button(CREATE_BUTTON)).to_have_count(0)
+    expect(button(APPROVE_BUTTON)).to_have_count(0)
     # Embedded catalog changes refresh applicability automatically, not from a historical mutation response.
     field("اسم المنتج").fill("Second real product")
     button("إضافة المنتج").click()

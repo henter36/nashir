@@ -31,6 +31,17 @@ function safeProductPath(url) {
   return safeSegment(workspace) && (productId === undefined || safeSegment(productId))
 }
 
+function strategyMethodStatus(url, method) {
+  const [, , , , id, action] = url.split('?')[0].split('/')
+  if (id === 'latest' && action) return 404
+  return method === (!id || action ? 'POST' : 'GET') ? null : 405
+}
+
+function assetMethodStatus(url, method) {
+  const detail = url.split('?')[0].split('/').length === 5
+  return (detail ? ['GET', 'PUT'] : ['GET', 'POST']).includes(method) ? null : 405
+}
+
 function reject(res, status) {
   res.statusCode = status
   res.setHeader('Content-Type', 'text/plain; charset=utf-8')
@@ -77,19 +88,9 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
             return reject(res, 403)
           }
           if (!safeProductPath(url)) return reject(res, 404)
-          if (strategy.test(url)) {
-            const parts = url.split('?')[0].split('/')
-            const action = parts[5]
-            const id = parts[4]
-            if (id === 'latest' && action) return reject(res, 404)
-            const method = !id || action ? 'POST' : 'GET'
-            if (req.method !== method) return reject(res, 405)
-          }
-          if (assetsRoute.test(url)) {
-            const detail = url.split('?')[0].split('/').length === 5
-            const methods = detail ? ['GET', 'PUT'] : ['GET', 'POST']
-            if (!methods.includes(req.method)) return reject(res, 405)
-          }
+          const strategyStatus = strategy.test(url) && strategyMethodStatus(url, req.method)
+          const assetStatus = assetsRoute.test(url) && assetMethodStatus(url, req.method)
+          if (strategyStatus || assetStatus) return reject(res, strategyStatus || assetStatus)
           next()
         })
       },
