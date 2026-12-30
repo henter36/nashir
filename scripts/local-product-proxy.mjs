@@ -10,6 +10,8 @@ const backend = 'http://127.0.0.1:5050'
 const productRoute = '^/workspaces/[^/?#]+/products(?:/[^/?#]+)?(?:\\?.*)?$'
 const storeProfileRoute = '^/workspaces/[^/?#]+/store-profile(?:\\?.*)?$'
 const assetRoute = String.raw`^/workspaces/[^/?#]+/assets(?:/[^/?#]+)?(?:\?.*)?$`
+const strategyRoute = String.raw`^/workspaces/[^/?#]+/store-strategic-plans(?:/(?:latest|[^/?#]+)(?:/(?:review|approve))?)?(?:\?.*)?$`
+const strategy = new RegExp(strategyRoute)
 const assetsRoute = new RegExp(assetRoute)
 const route = new RegExp(productRoute)
 const storeRoute = new RegExp(storeProfileRoute)
@@ -24,9 +26,22 @@ function safeSegment(raw) {
 }
 
 function safeProductPath(url) {
-  if (!route.test(url) && !storeRoute.test(url) && !assetsRoute.test(url)) return false
+  if (!route.test(url) && !storeRoute.test(url) && !assetsRoute.test(url) && !strategy.test(url)) return false
   const [, , workspace, , productId] = url.split('?')[0].split('/')
   return safeSegment(workspace) && (productId === undefined || safeSegment(productId))
+}
+
+function strategyMethodStatus(url, method) {
+  const [, , , , id, action] = url.split('?')[0].split('/')
+  if (id === 'latest' && action) return 404
+  const expectedMethod = !id || action ? 'POST' : 'GET'
+  return method === expectedMethod ? null : 405
+}
+
+function assetMethodStatus(url, method) {
+  const detail = url.split('?')[0].split('/').length === 5
+  const methods = detail ? ['GET', 'PUT'] : ['GET', 'POST']
+  return methods.includes(method) ? null : 405
 }
 
 function reject(res, status) {
@@ -48,6 +63,7 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
       cors: false,
       proxy: {
         [storeProfileRoute]: { target: backend, changeOrigin: false, ws: false },
+        [strategyRoute]: { target: backend, changeOrigin: false, ws: false },
         [assetRoute]: { target: backend, changeOrigin: false, ws: false },
         [productRoute]: {
           target: backend,
@@ -74,11 +90,9 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
             return reject(res, 403)
           }
           if (!safeProductPath(url)) return reject(res, 404)
-          if (assetsRoute.test(url)) {
-            const detail = url.split('?')[0].split('/').length === 5
-            const methods = detail ? ['GET', 'PUT'] : ['GET', 'POST']
-            if (!methods.includes(req.method)) return reject(res, 405)
-          }
+          const strategyStatus = strategy.test(url) && strategyMethodStatus(url, req.method)
+          const assetStatus = assetsRoute.test(url) && assetMethodStatus(url, req.method)
+          if (strategyStatus || assetStatus) return reject(res, strategyStatus || assetStatus)
           next()
         })
       },
