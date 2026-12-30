@@ -218,9 +218,18 @@ describeDb("local strategy routes with real PostgreSQL", () => {
         datedInputs: input,
         createdBy: "strategy-actor",
         selfApproved: null,
-        missingRequiredInputs: expect.arrayContaining(["asset_library"])
+        missingRequiredInputs: expect.arrayContaining([
+          "businessCategory",
+          "policies"
+        ])
       }
     });
+    expect(created.reviewEvidence.missingRequiredInputs).not.toContain(
+      "asset_library"
+    );
+    expect(created.data.sourceInputsSummary).toContainEqual(
+      expect.objectContaining({ source: "asset_library", status: "available" })
+    );
     expect(JSON.stringify(created.data)).not.toContain(privateGoal);
     expect(JSON.stringify(created)).not.toContain("Private B");
     expect(await latest()).toEqual({ status: 200, body: created });
@@ -230,6 +239,142 @@ describeDb("local strategy routes with real PostgreSQL", () => {
         url: A + "/" + created.data.planId + REVIEW
       })
     ).toEqual({ status: 200, body: created });
+    expect(await counts()).toEqual({ plans: 1, audits: 1, reservations: 1 });
+  });
+
+  it("accepts complete scoped inventory for internal draft readiness independently of rights", async () => {
+    await seed();
+    const profile = await app.inject({
+      method: "PUT",
+      url: "/workspaces/workspace-a/store-profile",
+      headers: {
+        ...headers,
+        "x-nashir-granted-permissions":
+          "nashir.store_profile.read,nashir.store_profile.update",
+        "idempotency-key": "strategy-profile-complete"
+      },
+      payload: {
+        storeName: "Complete store",
+        storeType: "online",
+        businessCategory: "Retail",
+        salesChannels: [{ channel: "online_store" }],
+        preferredChannels: ["instagram"],
+        targetAudience: {
+          ageBand: "25-34",
+          gender: "all",
+          purchaseMotives: ["quality"]
+        },
+        audienceLocation: "Riyadh",
+        brandTone: ["professional"],
+        deliverySpeed: "2 days",
+        returnsPolicy: "14 days",
+        policyAnswers: {
+          prohibitedPhrasesExist: "no",
+          prohibitedClaimsExist: "no",
+          restrictedProductsExist: "no",
+          customerImagePolicy: "yes",
+          recognizableFacesAllowed: "no",
+          culturalOrRegulatorySensitivity: "no"
+        }
+      }
+    });
+    expect(profile.statusCode).toBe(200);
+    // The other workspace's populated library must not affect this verified empty one.
+    await pool.query(
+      "INSERT INTO assets (id,workspace_id,name,type,usage_rights) VALUES ('outside','workspace-b','Other asset','image','unknown')"
+    );
+    const empty = await create();
+    expect(empty.status).toBe(201);
+    expect(empty.body.reviewEvidence.missingRequiredInputs).toEqual([]);
+    expect(empty.body.data).toMatchObject({
+      status: "draft",
+      approvedAt: null,
+      diagnosis: {
+        readinessStage: "مسودة مكتملة المصادر المطلوبة؛ تحتاج مراجعة بشرية"
+      },
+      campaignSuggestions: []
+    });
+    expect(empty.body.data.assetGaps).toContain(
+      "لا توجد سجلات أصول في المكتبة."
+    );
+    // Create real metadata using the accepted Asset endpoint, not an invented fixture response.
+    const asset = await app.inject({
+      method: "POST",
+      url: "/workspaces/workspace-a/assets",
+      headers: {
+        ...headers,
+        "x-nashir-granted-permissions":
+          "nashir.assets.read,nashir.assets.manage",
+        "idempotency-key": "strategy-asset-add"
+      },
+      payload: {
+        name: "Declared asset",
+        type: "image",
+        status: "active",
+        usageRights: "owned",
+        url: "https://example.invalid/asset"
+      }
+    });
+    expect(asset.statusCode).toBe(201);
+    expect(asset.json().data.rightsStatus).toBe("needs_review");
+    const populated = await create({
+      headers: { "idempotency-key": "strategy-key-populated" }
+    });
+    expect(populated.status).toBe(201);
+    expect(populated.body.reviewEvidence.missingRequiredInputs).toEqual([]);
+    expect(populated.body.data.sourceInputsSummary).toContainEqual(
+      expect.objectContaining({
+        source: "asset_library",
+        status: "available",
+        provenance: "canonical_service"
+      })
+    );
+    expect(populated.body.data.diagnosis.assetReadiness).toContain("1 سجلًا");
+    expect(populated.body.data.assetGaps).toContain(
+      "حقوق الاستخدام غير مراجعة؛ لا تستخدم الأصول قبل التحقق."
+    );
+    expect(populated.body.data.campaignSuggestions).toEqual([]);
+    expect(JSON.stringify(populated.body)).not.toContain("example.invalid");
+    expect(await create()).toEqual(empty);
+    expect(
+      (await request({ method: "GET", url: A + "/latest?projection=approved" }))
+        .status
+    ).toBe(404);
+    // An unrelated required policy remains a blocker even with available assets.
+    await pool.query(
+      "UPDATE store_profiles SET policy_answers = NULL WHERE workspace_id='workspace-a'"
+    );
+    const incomplete = await create({
+      headers: { "idempotency-key": "strategy-key-incomplete" }
+    });
+    expect(incomplete.body.reviewEvidence.missingRequiredInputs).toEqual([
+      "policies"
+    ]);
+    expect(incomplete.body.data.diagnosis.readinessStage).toBe(
+      "مسودة غير مكتملة المصادر المطلوبة"
+    );
+  });
+
+  it("fails closed when the canonical inventory cannot be read and permits a deliberate retry", async () => {
+    await seed();
+    // Isolated test database: simulate real source unavailability; never interpret a failed SQL read as empty.
+    await pool.query("ALTER TABLE assets RENAME TO unavailable_assets");
+    try {
+      const failed = await create();
+      expect(failed).toMatchObject({
+        status: 500,
+        body: { errorCode: "internal.error" }
+      });
+      expect(JSON.stringify(failed)).not.toContain("unavailable_assets");
+      expect(await counts()).toEqual({ plans: 0, audits: 0, reservations: 0 });
+    } finally {
+      await pool.query("ALTER TABLE unavailable_assets RENAME TO assets");
+    }
+    const recovered = await create();
+    expect(recovered.status).toBe(201);
+    expect(recovered.body.data.sourceInputsSummary).toContainEqual(
+      expect.objectContaining({ source: "asset_library", status: "available" })
+    );
     expect(await counts()).toEqual({ plans: 1, audits: 1, reservations: 1 });
   });
 

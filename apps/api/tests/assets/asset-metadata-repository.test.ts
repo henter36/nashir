@@ -552,17 +552,21 @@ describeDb("asset metadata persistence", () => {
     expect(latest.draft.data.sourceInputsSummary).toContainEqual(
       expect.objectContaining({
         source: "asset_library",
-        status: "partial",
+        status: "available",
         provenance: "canonical_service"
       })
     );
-    expect(latest.draft.reviewEvidence.missingRequiredInputs).toContain(
+    expect(latest.draft.reviewEvidence.missingRequiredInputs).not.toContain(
       "asset_library"
     );
     expect(
       await strategy.getDraft("workspace-a", first.draft.data.planId)
     ).toEqual(first.draft);
     expect(await strategy.createIdempotentDraft(draftParams)).toEqual(first);
+    expect(latest.draft.data.assetGaps).toContain(
+      "حقوق الاستخدام غير مراجعة؛ لا تستخدم الأصول قبل التحقق."
+    );
+    expect(latest.draft.data.campaignSuggestions).toEqual([]);
     expect(JSON.stringify(latest)).not.toContain("example.invalid");
     const edited = await repo.updateMetadata({
       ...updateParams,
@@ -577,7 +581,10 @@ describeDb("asset metadata persistence", () => {
     if (afterEdit.outcome !== "created")
       throw new Error("Expected edited-source draft");
     expect(afterEdit.draft.data.diagnosis.assetReadiness).toContain("0 نشطًا");
-    expect(afterEdit.draft.reviewEvidence.missingRequiredInputs).toContain(
+    expect(afterEdit.draft.data.assetGaps).toContain(
+      "لا توجد أصول نشطة في الحصر الحالي."
+    );
+    expect(afterEdit.draft.reviewEvidence.missingRequiredInputs).not.toContain(
       "asset_library"
     );
     expect(
