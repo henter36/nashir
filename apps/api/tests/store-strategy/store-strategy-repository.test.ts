@@ -2,6 +2,7 @@ import process from "node:process";
 import pg from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { parseStoreStrategicPlanInput } from "../../src/store-strategy/store-strategy-input.js";
+import type { DraftEvidence } from "../../src/store-strategy/store-strategy-draft.js";
 import { StoreStrategicPlanRepository } from "../../src/store-strategy/store-strategy-repository.js";
 import {
   getRequiredTestDatabaseUrl,
@@ -210,6 +211,112 @@ describeDb("store strategic plan draft persistence", () => {
       old
     );
     expect((await pool.query("SELECT * FROM audit_events")).rowCount).toBe(6);
+  });
+
+  async function storedEvidence(planId: string): Promise<DraftEvidence> {
+    const result = await pool.query<{ evidence_snapshot: DraftEvidence }>(
+      "SELECT evidence_snapshot FROM store_strategic_plans WHERE id=$1",
+      [planId]
+    );
+    return result.rows[0].evidence_snapshot;
+  }
+
+  it("records stable private revision digests for verified empty inventories and isolates other workspaces", async () => {
+    await pool.query(
+      "INSERT INTO store_profiles (id,workspace_id,store_name) VALUES ('store-a','workspace-a','Empty A'),('store-b','workspace-b','Other B')"
+    );
+    const first = await create();
+    const before = await storedEvidence(first.data.planId);
+    expect(before.inventoryRevisions).toEqual({
+      algorithm: "id-version-sha256-v1",
+      productCatalog: expect.stringMatching(/^[a-f0-9]{64}$/u),
+      assetLibrary: expect.stringMatching(/^[a-f0-9]{64}$/u)
+    });
+    expect(before.productSummary.total).toBe(0);
+    expect(before.assetSummary?.total).toBe(0);
+    await pool.query(
+      "INSERT INTO products (product_id,workspace_id,name) VALUES ('foreign-product','workspace-b','Other')"
+    );
+    await pool.query(
+      "INSERT INTO assets (id,workspace_id,name,type,usage_rights) VALUES ('foreign-asset','workspace-b','Other','image','unknown')"
+    );
+    const second = await storedEvidence((await create()).data.planId);
+    expect(second.inventoryRevisions).toEqual(before.inventoryRevisions);
+    await pool.query(
+      "INSERT INTO products (product_id,workspace_id,name) VALUES ('local-product','workspace-a','Local')"
+    );
+    const third = await storedEvidence((await create()).data.planId);
+    expect(third.inventoryRevisions?.productCatalog).not.toEqual(
+      before.inventoryRevisions?.productCatalog
+    );
+    expect(third.inventoryRevisions?.assetLibrary).toEqual(
+      before.inventoryRevisions?.assetLibrary
+    );
+    expect(JSON.stringify(first)).not.toContain("inventoryRevisions");
+    expect(JSON.stringify(first)).not.toContain(
+      before.inventoryRevisions!.productCatalog
+    );
+  });
+
+  it("detects committed older-transaction updates that leave both scope aggregates and max timestamps unchanged", async () => {
+    await seed();
+    await pool.query(
+      "INSERT INTO assets (id,workspace_id,name,type,usage_rights,status,url) VALUES ('asset-one','workspace-a','First','image','owned','active','https://example.invalid/old')"
+    );
+    const earlier = await pool.connect();
+    try {
+      await earlier.query("BEGIN");
+      const earlyTime = (await earlier.query("SELECT now()::text AS started"))
+        .rows[0].started;
+      // A later transaction creates the highest updated_at in each catalog.
+      await pool.query(
+        "INSERT INTO products (product_id,workspace_id,name,status,description) VALUES ('later-product','workspace-a','Later','active','later')"
+      );
+      await pool.query(
+        "INSERT INTO assets (id,workspace_id,name,type,usage_rights,status,url) VALUES ('later-asset','workspace-a','Later','image','owned','active','https://example.invalid/later')"
+      );
+      const params = {
+        workspaceId: "workspace-a",
+        actorId: "actor-a",
+        body,
+        idempotencyKey: "revision-race-original"
+      };
+      const original = await repository.createIdempotentDraft(params);
+      if (original.outcome !== "created")
+        throw new Error("Expected original draft");
+      const before = await storedEvidence(original.draft.data.planId);
+      expect(before.productSummary.latestUpdate! > earlyTime).toBe(true);
+      expect(before.assetSummary!.latestUpdate! > earlyTime).toBe(true);
+      await earlier.query(
+        "UPDATE products SET description='changed description',version=version+1 WHERE product_id='a1'"
+      );
+      await earlier.query(
+        "UPDATE assets SET url='https://example.invalid/changed',version=version+1 WHERE id='asset-one'"
+      );
+      await earlier.query("COMMIT");
+
+      const newer = await create();
+      const after = await storedEvidence(newer.data.planId);
+      // The previous summary-only comparison could not detect either change.
+      expect(after.productSummary).toEqual(before.productSummary);
+      expect(after.assetSummary).toEqual(before.assetSummary);
+      expect(after.inventoryRevisions?.productCatalog).not.toEqual(
+        before.inventoryRevisions?.productCatalog
+      );
+      expect(after.inventoryRevisions?.assetLibrary).not.toEqual(
+        before.inventoryRevisions?.assetLibrary
+      );
+      expect(await storedEvidence(original.draft.data.planId)).toEqual(before);
+      expect(await repository.createIdempotentDraft(params)).toEqual(original);
+      expect(JSON.stringify(original)).not.toContain("inventoryRevisions");
+      expect(JSON.stringify(newer)).not.toContain("inventoryRevisions");
+      expect(
+        JSON.stringify((await pool.query("SELECT * FROM audit_events")).rows)
+      ).not.toContain(before.inventoryRevisions!.productCatalog);
+    } finally {
+      await earlier.query("ROLLBACK");
+      earlier.release();
+    }
   });
 
   it("enforces database scope, unique version, immutable snapshot and lifecycle integrity", async () => {
