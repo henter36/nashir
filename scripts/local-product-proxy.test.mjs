@@ -13,7 +13,7 @@ test('proxy is opt-in, fixed loopback and disabled for preview/build/production'
   assert.throws(() => localProductServerConfig({ ...approved, nodeEnv: 'production' }))
   assert.equal(config.server.cors, false)
   assert.equal(config.server.strictPort, true)
-  assert.equal(Object.values(config.server.proxy).length, 3)
+  assert.equal(Object.values(config.server.proxy).length, 4)
   assert.ok(Object.values(config.server.proxy).every((value) => value.target === 'http://127.0.0.1:5050' && value.changeOrigin === false && value.ws === false))
   assert.doesNotThrow(() => plugin.configResolved(config))
   for (const change of [{ host: '0.0.0.0' }, { port: 5174 }, { strictPort: false }, { https: {} }]) {
@@ -63,4 +63,21 @@ test('asset proxy exposes exactly collection GET/POST and detail GET/PUT', () =>
   assert.equal(invoke('/workspaces/a/assets/id/link-product', { method: 'POST' }).status, 404)
   assert.equal(invoke('/workspaces/a/assets/id%2Fapprove').status, 404)
   assert.equal(invoke('/workspaces/a/assets', { headers: { origin: 'https://unknown.invalid' } }).status, 403)
+})
+
+test('strategy proxy accepts only exact lifecycle paths/methods, never injects identity', () => {
+  const root = '/workspaces/a/store-strategic-plans'
+  assert.equal(invoke(root, { method: 'POST' }).next, true)
+  assert.equal(invoke(root + '/latest?projection=approved').next, true)
+  assert.equal(invoke(root + '/plan?projection=review').next, true)
+  for (const action of ['review', 'approve']) {
+    assert.equal(invoke(root + '/plan/' + action, { method: 'POST' }).next, true)
+    assert.equal(invoke(root + '/plan/' + action).status, 405)
+  }
+  assert.equal(invoke(root).status, 405)
+  assert.equal(invoke(root + '/latest', { method: 'POST' }).status, 405)
+  for (const path of ['/latest/approve', '/plan/publish', '/x%2Fy/approve', '/%2e%2e/review']) {
+    assert.equal(invoke(root + path, { method: 'POST' }).status, 404)
+  }
+  assert.deepEqual(invoke(root, { method: 'POST' }).headers, { host: '127.0.0.1:5173' })
 })

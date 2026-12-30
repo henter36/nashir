@@ -10,6 +10,8 @@ const backend = 'http://127.0.0.1:5050'
 const productRoute = '^/workspaces/[^/?#]+/products(?:/[^/?#]+)?(?:\\?.*)?$'
 const storeProfileRoute = '^/workspaces/[^/?#]+/store-profile(?:\\?.*)?$'
 const assetRoute = String.raw`^/workspaces/[^/?#]+/assets(?:/[^/?#]+)?(?:\?.*)?$`
+const strategyRoute = String.raw`^/workspaces/[^/?#]+/store-strategic-plans(?:/(?:latest|[^/?#]+)(?:/(?:review|approve))?)?(?:\?.*)?$`
+const strategy = new RegExp(strategyRoute)
 const assetsRoute = new RegExp(assetRoute)
 const route = new RegExp(productRoute)
 const storeRoute = new RegExp(storeProfileRoute)
@@ -24,7 +26,7 @@ function safeSegment(raw) {
 }
 
 function safeProductPath(url) {
-  if (!route.test(url) && !storeRoute.test(url) && !assetsRoute.test(url)) return false
+  if (!route.test(url) && !storeRoute.test(url) && !assetsRoute.test(url) && !strategy.test(url)) return false
   const [, , workspace, , productId] = url.split('?')[0].split('/')
   return safeSegment(workspace) && (productId === undefined || safeSegment(productId))
 }
@@ -48,6 +50,7 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
       cors: false,
       proxy: {
         [storeProfileRoute]: { target: backend, changeOrigin: false, ws: false },
+        [strategyRoute]: { target: backend, changeOrigin: false, ws: false },
         [assetRoute]: { target: backend, changeOrigin: false, ws: false },
         [productRoute]: {
           target: backend,
@@ -74,6 +77,14 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
             return reject(res, 403)
           }
           if (!safeProductPath(url)) return reject(res, 404)
+          if (strategy.test(url)) {
+            const parts = url.split('?')[0].split('/')
+            const action = parts[5]
+            const id = parts[4]
+            if (id === 'latest' && action) return reject(res, 404)
+            const method = !id || action ? 'POST' : 'GET'
+            if (req.method !== method) return reject(res, 405)
+          }
           if (assetsRoute.test(url)) {
             const detail = url.split('?')[0].split('/').length === 5
             const methods = detail ? ['GET', 'PUT'] : ['GET', 'POST']

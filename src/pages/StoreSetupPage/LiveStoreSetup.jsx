@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Save, Store, RefreshCw } from "lucide-react";
+import LiveStoreStrategy from "./LiveStoreStrategy.jsx";
 import ProductCatalogPage from "../ProductCatalogPage.jsx";
 import { createIdempotencyKey } from "../../utils/productCatalogApi.js";
 import { getStoreProfile, upsertStoreProfile } from "../../utils/storeProfileApi.js";
@@ -15,7 +16,7 @@ function ProfileReadiness({ profile, changed, state }) {
     {unverified && <p>لم يتم التحقق من الملف المحفوظ.</p>}
     {!unverified && gaps.length > 0 && <><p>بيانات تحتاج استكمالًا:</p><ul>{gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul></>}
     {!unverified && gaps.length === 0 && <p>اكتملت حقول الملف التجاري المطلوبة مبدئيًا.</p>}
-    <p className="live-store-scope">لا يشمل ذلك جاهزية المنتجات والأصول، أو مدخلات الخطة المتغيرة. توليد الاستراتيجية والربط الفعلي للقنوات غير متاحين بعد. يمكن إنشاء حملة يدويًا.</p>
+    <p className="live-store-scope">لا يشمل ذلك جاهزية المنتجات والأصول، أو مدخلات الخطة المتغيرة. تُقيّم الخطة الاستراتيجية هذه المصادر بصورة مستقلة؛ الربط الفعلي للقنوات غير متاح بعد. يمكن إنشاء حملة يدويًا.</p>
   </section>;
 }
 
@@ -25,6 +26,7 @@ export default function LiveStoreSetup({ onCreateCampaign }) {
   const [profile, setProfile] = useState(null);
   const [state, setState] = useState("loading");
   const [notice, setNotice] = useState("");
+  const [catalogRevision, setCatalogRevision] = useState(0);
   const intent = useRef(null);
   const requestGeneration = useRef(0);
   const applyProfile = (value) => {
@@ -97,7 +99,7 @@ export default function LiveStoreSetup({ onCreateCampaign }) {
       <style>{css}</style>
       <section className="live-store-card">
         <div className="live-store-heading"><Store size={24} /><div><h1>إعداد المتجر</h1><p>ملف المتجر الفعلي ضمن مساحة العمل الحالية</p></div></div>
-        <p className="live-store-scope">تُحفظ البيانات المعلنة من التاجر في ملف المتجر. الاتصال بالقنوات وفحص المتجر والخطة الاستراتيجية غير منفذة بعد.</p>
+        <p className="live-store-scope">تُحفظ البيانات المعلنة من التاجر في ملف المتجر. تتوفر الخطة الاستراتيجية المبنية على الأدلة المحفوظة؛ فحص المتجر الخارجي والاتصال بالقنوات غير متاحين بعد.</p>
         {!expanded && <p className="live-store-notice">الخادم يعرض الملف الأساسي فقط؛ الحقول الموسعة غير متاحة في هذه الاستجابة.</p>}
         {state === "loading" && <output>جاري تحميل ملف المتجر…</output>}
         {notice && <output className="live-store-notice">{notice}</output>}
@@ -116,8 +118,9 @@ export default function LiveStoreSetup({ onCreateCampaign }) {
           </div>
         </form>
       </section>
-      <ProductCatalogPage embedded />
+      <ProductCatalogPage embedded onProductSaved={() => setCatalogRevision(v => v + 1)} />
       <ProfileReadiness profile={profile} changed={changed} state={state}/>
+      <LiveStoreStrategy profile={profile} profileState={state} profileChanged={changed} catalogRevision={catalogRevision}/>
       {profile && state === "ready" && onCreateCampaign && <div className="live-store-actions"><button type="button" disabled={changed} onClick={onCreateCampaign}>الانتقال إلى معالج الحملات</button>{changed && <span>احفظ تعديلات الملف قبل المتابعة.</span>}</div>}
     </main>
   );
