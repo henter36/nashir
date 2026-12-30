@@ -126,16 +126,23 @@ describeDb("store strategic plan draft persistence", () => {
       reviewEvidence: {
         datedInputs: body,
         source: "merchant_declared",
-        missingRequiredInputs: expect.arrayContaining(["asset_library"]),
+        missingRequiredInputs: expect.arrayContaining([
+          "businessCategory",
+          "policies"
+        ]),
         createdBy: "actor-a",
         approvedBy: null,
         selfApproved: null
       }
     });
+    expect(draft.reviewEvidence.missingRequiredInputs).not.toContain(
+      "asset_library"
+    );
+    expect(draft.data.assetGaps).toContain("لا توجد سجلات أصول في المكتبة.");
     expect(draft.data.sourceInputsSummary).toHaveLength(8);
     expect(draft.data.sourceInputsSummary).toContainEqual({
       source: "asset_library",
-      status: "partial",
+      status: "available",
       asOf: expect.any(String),
       provenance: "canonical_service"
     });

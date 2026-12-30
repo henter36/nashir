@@ -110,10 +110,10 @@ export function constructDraft(params: {
 }): { response: DraftResponse; evidence: DraftEvidence } {
   const { profile, products, assets, datedInputs, recordedAt } = params;
   const profileGaps = missingProfileInputs(profile);
-  const missingRequiredInputs: MissingInput[] = [
-    ...profileGaps,
-    "asset_library"
-  ];
+  // The scoped SQL aggregate is a complete inventory, even when empty.
+  // Availability is not asset-use eligibility: metadata never proves rights.
+  // An unavailable query fails before construction; never synthesize zero.
+  const missingRequiredInputs: MissingInput[] = [...profileGaps];
   const declaredMarketingChannels = profile.preferredChannels ?? [];
   const sourceInputsSummary: SourceSummary[] = [
     sourceSummary(
@@ -128,7 +128,12 @@ export function constructDraft(params: {
       "available",
       "canonical_service"
     ),
-    sourceSummary("asset_library", recordedAt, "partial", "canonical_service"),
+    sourceSummary(
+      "asset_library",
+      recordedAt,
+      "available",
+      "canonical_service"
+    ),
     unavailable("channel_readiness"),
     sourceSummary(
       "policies",
@@ -185,7 +190,9 @@ export function constructDraft(params: {
       version: params.version,
       status: "draft",
       diagnosis: {
-        readinessStage: "مسودة غير مكتملة",
+        readinessStage: profileGaps.length
+          ? "مسودة غير مكتملة المصادر المطلوبة"
+          : "مسودة مكتملة المصادر المطلوبة؛ تحتاج مراجعة بشرية",
         identityStrength:
           profileGaps.includes("storeName") ||
           profileGaps.includes("businessCategory") ||
@@ -217,11 +224,19 @@ export function constructDraft(params: {
         assets.total === 0
           ? "لا توجد سجلات أصول في المكتبة."
           : "سجلات الأصول وصفية ولم تتحقق صلاحية ملفاتها.",
+        ...(assets.total > 0 && assets.active === 0
+          ? ["لا توجد أصول نشطة في الحصر الحالي."]
+          : []),
         "حقوق الاستخدام غير مراجعة؛ لا تستخدم الأصول قبل التحقق."
       ],
       campaignSuggestions: [],
       thirtySixtyNinetyPlan: {
-        days30: ["استكمل البيانات المطلوبة وتحقق من الأصول والقنوات."],
+        days30: [
+          profileGaps.length
+            ? "استكمل البيانات المطلوبة للمراجعة."
+            : "راجع الخطة الداخلية بشريًا.",
+          "عالج فجوات الأصول وتحقق من الحقوق والقنوات قبل أي استخدام."
+        ],
         days60: [],
         days90: []
       },
@@ -230,8 +245,8 @@ export function constructDraft(params: {
       ],
       limitations: limits,
       nextAction: profileGaps.length
-        ? "استكمل بيانات إعداد المتجر وتحقق من الأصول وحقوقها."
-        : "استكمل مراجعة الأصول وحقوقها ثم أعد تقييم المسودة.",
+        ? "استكمل بيانات إعداد المتجر والسياسات المطلوبة."
+        : "راجع الخطة الداخلية؛ يبقى استخدام الأصول محظورًا قبل التحقق من حقوقها.",
       confidenceScores: [{ section: "diagnosis", score: null, basis: null }],
       sourceInputsSummary,
       generatedAt: recordedAt,

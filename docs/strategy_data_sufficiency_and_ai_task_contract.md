@@ -140,7 +140,23 @@ availability and freshness are server-derived; each of the eight defined
 source codes has exactly one explicit status, including unavailable. Missing required canonical
 source (including live AssetLibrary) permits an incomplete draft, not a
 fabricated empty summary nor submission/approval. A verified empty
-collection is different from unavailable. Explicit unknown average
+collection is different from unavailable.
+
+**Asset inventory sufficiency (owner decision, 2026-12-30, #259).** A
+successfully obtained, complete, current workspace-scoped canonical asset
+metadata inventory satisfies the required AssetLibrary source for internal
+strategy review, including a verified empty inventory, inactive assets,
+and unreviewed or unknown rights. Explicitly record inventory and rights
+gaps and remediation in the immutable strategy; never equate inventory
+availability, a declared usage category, or an active record with asset
+eligibility. Missing, failed, or incomplete inventory remains insufficient;
+never substitute a fabricated empty inventory. Rights review, use of
+assets, content approval, publishing and other external execution remain
+separate blocked boundaries. All other required sources and exact-version
+human review, stale-evidence revalidation and approval constraints are
+unchanged. Historical strategy snapshots must not be rewritten.
+
+Explicit unknown average
 order value/conversion remains a limitation. No invented confidence
 score; unassessed is null. An approved recommendation projection must
 not include proprietary input bands, raw payloads or private evidence
