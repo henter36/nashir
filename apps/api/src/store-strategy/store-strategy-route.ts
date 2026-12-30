@@ -141,30 +141,33 @@ export const storeStrategyPlugin: FastifyPluginCallback<
     );
   });
 
-  async function readDraft(
+  async function readReview(
     request: FastifyRequest<{ Params: StrategyParams }>,
     reply: FastifyReply
   ) {
     const projection = readProjection(request);
     if (!projection) return invalidRequest(request, reply);
-    // Approved projection is intentionally unavailable while review/approval
-    // execution is blocked. Never fall back to confidential draft evidence.
+    // Approval remains unavailable. Never fall back to confidential review evidence.
     if (projection === "approved") return notFound(request, reply);
     if (!allowed(request, MANAGE) && !allowed(request, APPROVE))
       return sendError(request, reply, 403, "FORBIDDEN", "Forbidden.");
     const { workspaceId, planId } = request.params;
     const result = planId
-      ? await repository.getDraft(workspaceId, planId)
-      : await repository.getLatestDraft(workspaceId);
+      ? await repository.getReview(workspaceId, planId)
+      : await repository.getLatestReview(workspaceId);
     if (!result) return notFound(request, reply);
     return reply.code(200).send(result);
   }
 
-  app.get<{ Params: StrategyParams }>(PATH + "/latest", readOptions, readDraft);
+  app.get<{ Params: StrategyParams }>(
+    PATH + "/latest",
+    readOptions,
+    readReview
+  );
   app.get<{ Params: StrategyParams }>(
     PATH + "/:planId",
     readOptions,
-    readDraft
+    readReview
   );
 
   app.post<{ Params: StrategyParams; Body: unknown }>(
@@ -201,6 +204,56 @@ export const storeStrategyPlugin: FastifyPluginCallback<
             409,
             "IDEMPOTENCY_CONFLICT",
             "Idempotent request conflict."
+          );
+      }
+    }
+  );
+  app.post<{ Params: { workspaceId: string; planId: string }; Body: unknown }>(
+    PATH + "/:planId/review",
+    writeOptions,
+    async (request, reply) => {
+      const key = request.headers["idempotency-key"];
+      const keyCount = request.raw.rawHeaders.filter(
+        (value, index) =>
+          index % 2 === 0 && value.toLowerCase() === "idempotency-key"
+      ).length;
+      if (
+        typeof key !== "string" ||
+        keyCount !== 1 ||
+        Object.keys(request.query as Record<string, unknown>).length !== 0
+      )
+        return invalidRequest(request, reply);
+      const ctx = request.requestContext!;
+      const result = await repository.submitForReview({
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.actorId,
+        planId: request.params.planId,
+        body: request.body,
+        idempotencyKey: key,
+        correlationId: request.correlationId
+      });
+      switch (result.outcome) {
+        case "submitted":
+          return reply.code(200).send(result.plan);
+        case "invalid_input":
+          return invalidRequest(request, reply);
+        case "not_found":
+          return notFound(request, reply);
+        case "conflict":
+          return sendError(
+            request,
+            reply,
+            409,
+            "IDEMPOTENCY_CONFLICT",
+            "Idempotent request conflict."
+          );
+        case "version_conflict":
+          return sendError(
+            request,
+            reply,
+            409,
+            "VERSION_CONFLICT",
+            "Plan version, state or required evidence conflicts."
           );
       }
     }
