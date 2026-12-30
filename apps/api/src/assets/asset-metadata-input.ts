@@ -73,8 +73,8 @@ export function validAssetVersion(version: number): boolean {
 
 function parseVersionToken(raw: unknown, allowQuoted: boolean): number | null {
   if (typeof raw !== "string") return null;
-  const token = allowQuoted ? raw.replace(/^"([0-9]+)"$/u, "$1") : raw;
-  if (!/^[1-9][0-9]*$/u.test(token)) return null;
+  const token = allowQuoted ? raw.replace(/^"(\d+)"$/u, "$1") : raw;
+  if (!/^[1-9]\d*$/u.test(token)) return null;
   const version = Number(token);
   return validAssetVersion(version) ? version : null;
 }
