@@ -56,7 +56,7 @@ def fixture_plan(version=1, applicability="current", empty=False):
 def seed_real(p):
     profile = {
         "storeName": "Intake test", "storeType": "online", "businessCategory": "Retail",
-        "salesChannels": [{"channel": "online_store"}], "preferredChannels": ["instagram"],
+        "salesChannels": [{"channel": "online_store"}], "preferredChannels": ["instagram", "email"],
         "targetAudience": {"ageBand": "25-34", "gender": "all", "purchaseMotives": ["quality"]},
         "audienceLocation": "Riyadh", "brandTone": ["professional"], "deliverySpeed": "2 days",
         "returnsPolicy": "14 days",
@@ -71,16 +71,36 @@ def seed_real(p):
         assert response.ok, (response.status, response.text())
         return response.json()
     write(creator, "PUT", ROOT + "/store-profile", profile, "intake-profile")
-    saved = write(creator, "POST", ROOT + PRODUCT_PATH, {"name": "Actual intake product", "description": "Real catalog"}, "intake-product")
-    draft = write(creator, "POST", STRATEGY, {"asOf": "2026-06-01", "businessGoal": PRIVATE,
-        "monthlyMarketingBudget": {"lower": 100, "upper": 200, "currency": "SAR"},
-        "averageOrderValue": None, "currentConversionRate": None}, "intake-draft")
-    plan = draft["data"]
-    detail = STRATEGY + "/" + plan["planId"]
-    write(creator, "POST", detail + "/review", {"version": plan["version"]}, "intake-review")
-    approved = write(reviewer, "POST", detail + "/approve", {"version": plan["version"]}, "intake-approve")
-    assert approved["data"]["campaignSuggestions"] == []
-    return saved["product"]["productId"], lambda: write(creator, "POST", ROOT + PRODUCT_PATH, {"name": "Changed current source"}, "intake-changed-product")
+    saved = write(creator, "POST", ROOT + PRODUCT_PATH, {
+        "name": "Actual intake product", "description": "Real catalog",
+        "status": "active", "stockStatus": "available", "price": 97.31
+    }, "intake-product")
+    manual = write(creator, "POST", ROOT + PRODUCT_PATH, {
+        "name": "Manual selection only"
+    }, "intake-manual-product")
+    def approve_version(goal, suffix):
+        draft = write(creator, "POST", STRATEGY, {"asOf": "2026-06-01", "businessGoal": goal,
+            "monthlyMarketingBudget": {"lower": 100, "upper": 200, "currency": "SAR"},
+            "averageOrderValue": None, "currentConversionRate": None}, "intake-draft-" + suffix)
+        plan = draft["data"]
+        detail = STRATEGY + "/" + plan["planId"]
+        write(creator, "POST", detail + "/review", {"version": plan["version"]}, "intake-review-" + suffix)
+        approved = write(reviewer, "POST", detail + "/approve", {"version": plan["version"]}, "intake-approve-" + suffix)
+        return approved["data"]
+    assert approve_version(PRIVATE, "empty")["campaignSuggestions"] == []
+    real_id = saved["product"]["productId"]
+    manual_id = manual["product"]["productId"]
+    def recommend():
+        plan = approve_version("رفع الوعي", "positive")
+        assert len(plan["campaignSuggestions"]) == 1
+        suggestion = plan["campaignSuggestions"][0]
+        assert suggestion["productId"] == real_id
+        assert suggestion["channels"] == ["instagram"]
+        assert suggestion["objective"] == "رفع الوعي"
+        return plan
+    def mutate():
+        write(creator, "POST", ROOT + PRODUCT_PATH, {"name": "Changed current source"}, "intake-changed-product")
+    return real_id, manual_id, recommend, mutate
 
 def run_fixture(page, calls, mode):
     picker = page.locator(PICKER)
@@ -142,20 +162,36 @@ def run_fixture(page, calls, mode):
     assert PRIVATE not in page.locator("body").inner_text()
     print("PASS fixture: exact positive adoption, explicit detach, stale-at-click, replacement version, manual override, denied/unverified/error/private/empty")
 
-def run_real(page, real_id, mutate):
+def run_real(page, real_id, manual_id, recommend, mutate):
     panel = page.get_by_role("region", name="الخطة الاستراتيجية المعتمدة")
+    picker = page.locator(PICKER)
+    button = panel.get_by_role("button", name=USE)
+    refresh = panel.get_by_role("button", name=REFRESH)
     expect(panel.get_by_text("لا توجد اقتراحات حملات صادرة", exact=False)).to_be_visible()
     expect(panel.get_by_text("راجع الجمهور المعلن", exact=False)).to_be_visible()
-    expect(page.get_by_role("button", name=USE)).to_have_count(0)
-    page.locator(PICKER).select_option(real_id)
-    expect(page.locator(PICKER)).to_have_value(real_id)
+    expect(button).to_have_count(0)
+    picker.select_option(manual_id)
+    expect(picker).to_have_value(manual_id)
     assert PRIVATE not in page.locator("body").inner_text()
+    plan = recommend()
+    refresh.click()
+    expect(panel.get_by_text("الإصدار " + str(plan["version"]), exact=False)).to_be_visible()
+    expect(button).to_be_enabled()
+    button.click()
+    expect(picker).to_have_value(real_id)
+    expect(page.get_by_role("button", name="رفع الوعي", exact=True)).to_have_class("selected")
+    page.locator(".step-tabs").get_by_role("button", name=re.compile("المخرجات المطلوبة")).click()
+    channel_choices = page.locator(".choice-section").filter(has=page.get_by_text("القنوات", exact=True))
+    expect(channel_choices.get_by_role("button", name="Instagram", exact=True)).to_have_class("selected")
+    expect(channel_choices.get_by_role("button", name="Email", exact=True)).not_to_have_class("selected")
+    page.locator(".step-tabs").get_by_role("button", name=re.compile("أساسيات الحملة")).click()
     mutate()
-    panel.get_by_role("button", name=REFRESH).click()
+    refresh.click()
     expect(panel.get_by_text("تغيرت مصادر الخطة", exact=False)).to_be_visible()
-    expect(panel.get_by_text("راجع الجمهور المعلن", exact=False)).to_have_count(0)
-    expect(page.locator(PICKER)).to_have_value(real_id)
-    print("PASS real PostgreSQL/API: current approved safe diagnosis, honest empty suggestions, manual product selection, actual source change invalidation")
+    expect(button).to_have_count(0)
+    expect(picker).to_have_value(manual_id)
+    expect(page.get_by_role("button", name="زيادة المبيعات", exact=True)).to_have_class("selected")
+    print("PASS real PostgreSQL/API: empty goal, approved generated recommendation adoption, exact product/goal/channel, actual source change restores manual inputs")
 
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.environ.get("NASHIR_CHROMIUM_EXECUTABLE"), headless=True, args=["--no-sandbox"])
@@ -167,7 +203,7 @@ with sync_playwright() as p:
       localStorage.setItem('nashir_mock_store_strategic_plans', JSON.stringify([{id:'demo-plan',status:'approved',version:999,planJson:{priorityProducts:[{name:'MOCK-STRATEGY-DO-NOT-USE'}]}}]));""")
     mode = {"status": 200, "response": fixture_plan()}
     if REAL:
-        real_id, mutate = seed_real(p)
+        real_id, manual_id, recommend, mutate = seed_real(p)
     def handler(route):
         request = route.request
         calls.append((request.method, request.url))
@@ -183,7 +219,7 @@ with sync_playwright() as p:
     page.goto(ORIGIN)
     page.locator(".sidebar-nav").get_by_role("button", name=NAV, exact=True).click()
     if REAL:
-        run_real(page, real_id, mutate)
+        run_real(page, real_id, manual_id, recommend, mutate)
     else:
         run_fixture(page, calls, mode)
     assert all(method == "GET" for method, _ in calls), calls

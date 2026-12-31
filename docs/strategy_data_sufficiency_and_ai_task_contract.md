@@ -167,8 +167,26 @@ stale/unverified applicability exposed. Manual campaigns remain
 available. Owner/admin may explicitly approve their own internal strategy
 version with audited self-approval and verified current membership role;
 no inference from permission combinations, no content/publishing exception.
-The first draft contract is bounded deterministic evidence-based
-diagnosis only; paid generation, provider calls, and automation remain
+**Bounded internal recommendation expansion (owner continuation, #259).**
+The initial deterministic diagnosis is extended, without changing the API,
+schema, version, review or consumer boundaries. A complete required profile
+and explicit declarations of no restricted products or cultural/regulatory
+sensitivity are prerequisites. In the same workspace inventory snapshot,
+select active products with a nonblank description and declared available
+stock; candidates are equal-priority internal review items, not verified
+inventory or performance rankings. Bound selection to 100 stable product
+IDs and disclose truncation. Declared organic marketing channels may be
+secondary conditional candidates, never measured winners or connected
+accounts; all remaining declarations are deferred. No paid or direct
+messaging channel is selected. Only exact supported objective labels
+(awareness or sales) create campaign suggestions; sales also requires a
+recorded positive price. Unknown/free-text goals remain unclassified.
+Output uses fixed safe reasons, canonical IDs and controlled codes, not
+raw inputs, prices or private evidence; capture the rule version and
+normalized candidate basis privately. No confidence score, market/ROI
+estimate, asset eligibility, actual campaign creation, content approval,
+spending or publication is inferred. Historical immutable versions are
+not regenerated. Paid generation, provider calls and automation remain
 separate approved execution gates.
 
 ## 7. AI Task Taxonomy
