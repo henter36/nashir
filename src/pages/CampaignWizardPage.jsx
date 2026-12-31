@@ -235,9 +235,18 @@ export default function CampaignWizardPage({
   const goal = intake?.patch.goal ?? manualGoal;
   const selectedProductKey = intake?.patch.productId ?? manualProductKey;
   const channels = intake?.patch.channels ?? manualChannels;
-  const setGoal = value => { if (configured) strategy.detach(); setManualGoal(value); };
-  const setSelectedProductKey = value => { if (configured) strategy.detach(); setManualProductKey(value); };
-  const setChannels = value => { if (configured) strategy.detach(); setManualChannels(value); };
+  const setGoal = value => {
+    if (configured) { strategy.detach(); }
+    setManualGoal(value);
+  };
+  const setSelectedProductKey = value => {
+    if (configured) { strategy.detach(); }
+    setManualProductKey(value);
+  };
+  const setChannels = value => {
+    if (configured) { strategy.detach(); }
+    setManualChannels(value);
+  };
 
   const selectedProduct = products.find((product) => product.id === selectedProductKey) || (!configured ? products[0] : undefined);
 
@@ -647,7 +656,7 @@ export default function CampaignWizardPage({
         <div><span>ما لا يحدث هنا</span><strong>لا يتم نشر الحملة أو توليد AI حقيقي.</strong></div>
       </section>
 
-      {!configured && campaignOrigin === "product-intelligence" && showStarterPanel ? (
+      {!configured && String(campaignOrigin) === "product-intelligence" && showStarterPanel ? (
         <section className="product-intelligence-context-panel">
           <div className="section-title-row">
             <div>

@@ -11,6 +11,7 @@ REAL = "--real" in sys.argv
 ORIGIN = "http://127.0.0.1:5173" if REAL else "http://127.0.0.1:5181"
 ROOT = ORIGIN + "/workspaces/workspace-a"
 STRATEGY = ROOT + "/store-strategic-plans"
+PRODUCT_PATH = "/products"
 LATEST = STRATEGY + "/latest?projection=approved"
 PICKER = ".product-picker-row select"
 NAV = "معالج الحملات"
@@ -36,8 +37,8 @@ def product(pid):
 def fixture_plan(version=1, applicability="current", empty=False):
     plan = {"planId": "plan-" + str(version), "workspaceId": "workspace-a", "storeProfileId": "profile-a",
             "version": version, "status": "approved", "generatedAt": STAMP, "approvedAt": STAMP,
-            "diagnosis": {k: None for k in ["readinessStage", "identityStrength", "productClarity",
-                                          "assetReadiness", "channelReadiness", "riskLevel"]},
+            "diagnosis": dict.fromkeys(["readinessStage", "identityStrength", "productClarity",
+                                        "assetReadiness", "channelReadiness", "riskLevel"]),
             "audienceStrategy": ["APPROVED-AUDIENCE"], "productPriorities": [],
             "channelStrategy": {"primary": ["instagram"], "secondary": ["whatsapp"], "deferred": ["email"]},
             "messagingStrategy": [], "assetGaps": ["Rights not verified"], "risks": [], "limitations": [],
@@ -66,7 +67,7 @@ def seed_real(p):
         assert response.ok, (response.status, response.text())
         return response.json()
     write(creator, "PUT", ROOT + "/store-profile", profile, "intake-profile")
-    saved = write(creator, "POST", ROOT + "/products", {"name": "Actual intake product", "description": "Real catalog"}, "intake-product")
+    saved = write(creator, "POST", ROOT + PRODUCT_PATH, {"name": "Actual intake product", "description": "Real catalog"}, "intake-product")
     draft = write(creator, "POST", STRATEGY, {"asOf": "2026-06-01", "businessGoal": PRIVATE,
         "monthlyMarketingBudget": {"lower": 100, "upper": 200, "currency": "SAR"},
         "averageOrderValue": None, "currentConversionRate": None}, "intake-draft")
@@ -75,7 +76,7 @@ def seed_real(p):
     write(creator, "POST", detail + "/review", {"version": plan["version"]}, "intake-review")
     approved = write(reviewer, "POST", detail + "/approve", {"version": plan["version"]}, "intake-approve")
     assert approved["data"]["campaignSuggestions"] == []
-    return saved["product"]["productId"], lambda: write(creator, "POST", ROOT + "/products", {"name": "Changed current source"}, "intake-changed-product")
+    return saved["product"]["productId"], lambda: write(creator, "POST", ROOT + PRODUCT_PATH, {"name": "Changed current source"}, "intake-changed-product")
 
 def run_fixture(page, calls, mode):
     picker = page.locator(PICKER)
@@ -158,7 +159,8 @@ with sync_playwright() as p:
     page.set_default_timeout(15000)
     errors, calls = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.add_init_script("localStorage.setItem('nashir_mock_product_catalog', JSON.stringify({products:[{id:'demo',name:'MOCK-DO-NOT-USE'}]}))")
+    page.add_init_script("""localStorage.setItem('nashir_mock_product_catalog', JSON.stringify({products:[{id:'demo',name:'MOCK-DO-NOT-USE'}]}));
+      localStorage.setItem('nashir_mock_store_strategic_plans', JSON.stringify([{id:'demo-plan',status:'approved',version:999,planJson:{priorityProducts:[{name:'MOCK-STRATEGY-DO-NOT-USE'}]}}]));""")
     mode = {"status": 200, "response": fixture_plan()}
     if REAL:
         real_id, mutate = seed_real(p)
@@ -170,7 +172,7 @@ with sync_playwright() as p:
         path = urlparse(request.url).path
         if request.url == LATEST:
             return route.fulfill(status=mode["status"], json=mode["response"])
-        if path.endswith("/products"):
+        if path.endswith(PRODUCT_PATH):
             return route.fulfill(status=200, json={"products": [product("p1"), product("p2")], "count": 2, "hasMore": False, "nextCursor": None})
         return route.fulfill(status=404, json={})
     page.route("**/workspaces/**", handler)
@@ -183,6 +185,7 @@ with sync_playwright() as p:
     assert all(method == "GET" for method, _ in calls), calls
     assert all(url == LATEST for _, url in calls if "/store-strategic-plans" in url), calls
     assert "MOCK-DO-NOT-USE" not in page.locator("body").inner_text()
+    assert "MOCK-STRATEGY-DO-NOT-USE" not in page.locator("body").inner_text()
     assert not errors, errors
     print("PASS wizard only reads approved latest; no strategy/campaign mutations and no mock data or browser exceptions")
     browser.close()

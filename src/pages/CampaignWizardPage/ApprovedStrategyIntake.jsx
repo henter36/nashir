@@ -43,7 +43,7 @@ export default function ApprovedStrategyIntake({ strategy, catalog }) {
       <p>تعبئة اختيارية من التوصيات الفعلية فقط؛ لا تعني اعتماد محتوى أو ربط قنوات أو تفويض إنفاق.</p></div>
       <button type="button" className="button secondary compact" onClick={() => strategy.refresh()} disabled={strategy.status === "loading"}>تحديث الخطة المعتمدة</button>
     </div>
-    {!plan ? <p role="status">{STATUS[strategy.status] ?? "لا تتوفر توصيات قابلة للاستخدام."} يمكنك المتابعة يدويًا.</p> : <>
+    {!plan ? <output>{STATUS[strategy.status] ?? "لا تتوفر توصيات قابلة للاستخدام."} يمكنك المتابعة يدويًا.</output> : <>
       <p>الإصدار {plan.version} — سارية وقت التحقق: {new Date(strategy.checkedAt).toLocaleString("ar-SA", { calendar: "gregory" })}</p>
       <List title="إرشادات الجمهور (لا تُستنتج منها الأعمار أو الجنس)" rows={plan.audienceStrategy}/>
       <List title="أولويات المنتجات المطابقة للكتالوج" rows={priorities}/>
@@ -64,9 +64,9 @@ export function StrategyIntakeStatus({ strategy, intake }) {
   if (strategy.selection && !intake) message = "تعذر مطابقة التوصية مع الكتالوج الحالي؛ القيم اليدوية باقية.";
   if (!intake && !message) return null;
   return <section className="store-plan-suggestions" aria-label="حالة تعبئة الخطة">
-    {intake ? <><p role="status">تعبئة مؤقتة من الإصدار {intake.reference.version} — لا يتم حفظ حملة في هذه المرحلة.</p>
+    {intake ? <><output>تعبئة مؤقتة من الإصدار {intake.reference.version} — لا يتم حفظ حملة في هذه المرحلة.</output>
       <small>تعديل المنتج أو الهدف أو القنوات يفصل التوصية ويُبقي القيم اليدوية السابقة للحقول الأخرى.</small>
       <button type="button" className="button secondary compact" onClick={strategy.detach}>العودة للمدخلات اليدوية</button>
-    </> : <p role="status">{message}</p>}
+    </> : <output>{message}</output>}
   </section>;
 }
