@@ -7,6 +7,10 @@ from urllib.parse import urlparse
 import re
 from playwright.sync_api import sync_playwright, expect
 
+# Cold Vite transforms and a migrated isolated backend can need longer than
+# Playwright's default assertion timeout; no assertion is relaxed.
+expect.set_options(timeout=20000)
+
 REAL = "--real" in sys.argv
 ORIGIN = "http://127.0.0.1:5173" if REAL else "http://127.0.0.1:5181"
 ROOT = ORIGIN + "/workspaces/workspace-a"
