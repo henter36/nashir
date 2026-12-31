@@ -80,6 +80,9 @@ import {
 } from "./CampaignWizardPage/helpers.js";
 
 import { styles } from "./CampaignWizardPage/styles.js";
+import ApprovedStrategyIntake, { StrategyIntakeStatus } from "./CampaignWizardPage/ApprovedStrategyIntake.jsx";
+import { useApprovedCampaignStrategy } from "./CampaignWizardPage/useApprovedCampaignStrategy.js";
+import { activeIntake } from "./CampaignWizardPage/approvedStrategyIntake.js";
 
 import {
   PageTitle,
@@ -117,13 +120,13 @@ export default function CampaignWizardPage({
   const [showStarterPanel, setShowStarterPanel] = useState(true);
 
   const [campaignName, setCampaignName] = useState(configured ? "" : "حملة عطر X - مارس");
-  const [goal, setGoal] = useState("زيادة المبيعات");
+  const [manualGoal, setManualGoal] = useState("زيادة المبيعات");
   const [occasion, setOccasion] = useState("إطلاق منتج");
   const [startDate, setStartDate] = useState(configured ? "" : "2025-03-10");
   const [endDate, setEndDate] = useState(configured ? "" : "2025-03-15");
   const [budget, setBudget] = useState(configured ? "" : "5,000 ريال");
 
-  const [selectedProductKey, setSelectedProductKey] = useState(campaignProductId || (configured ? "" : "p-1"));
+  const [manualProductKey, setManualProductKey] = useState(campaignProductId || (configured ? "" : "p-1"));
   const [showQuickProduct, setShowQuickProduct] = useState(false);
   const [quickProduct, setQuickProduct] = useState({
     name: "",
@@ -154,7 +157,7 @@ export default function CampaignWizardPage({
   const [ageGroup, setAgeGroup] = useState("25–34");
   const [gender, setGender] = useState("الكل");
   const [language, setLanguage] = useState("العربية");
-  const [channels, setChannels] = useState(["Instagram", "TikTok", "Email"]);
+  const [manualChannels, setManualChannels] = useState(["Instagram", "TikTok", "Email"]);
 
   const [outputs, setOutputs] = useState(["Caption", "Story", "Carousel", "Reel قصير"]);
   const [copies, setCopies] = useState("3 نسخ");
@@ -227,6 +230,24 @@ export default function CampaignWizardPage({
     };
   }, [configured]);
 
+  const strategy = useApprovedCampaignStrategy(configured);
+  const intake = configured ? activeIntake(strategy.value, strategy.selection, catalog) : null;
+  const goal = intake?.patch.goal ?? manualGoal;
+  const selectedProductKey = intake?.patch.productId ?? manualProductKey;
+  const channels = intake?.patch.channels ?? manualChannels;
+  const setGoal = value => {
+    if (configured) { strategy.detach(); }
+    setManualGoal(value);
+  };
+  const setSelectedProductKey = value => {
+    if (configured) { strategy.detach(); }
+    setManualProductKey(value);
+  };
+  const setChannels = value => {
+    if (configured) { strategy.detach(); }
+    setManualChannels(value);
+  };
+
   const selectedProduct = products.find((product) => product.id === selectedProductKey) || (!configured ? products[0] : undefined);
 
   const selectedAssets = useMemo(
@@ -247,7 +268,7 @@ export default function CampaignWizardPage({
   const selectedHasImage = selectedAssets.some((asset) => asset.type === "image");
   const selectedHasVideo = selectedAssets.some((asset) => asset.type === "video");
   const storePlanSuggestions = useMemo(() => {
-    if (configured) return { product: selectedProduct?.name || "غير محدد", channel: "غير متاح", contentType: "غير متاح", cta: cta || "غير محدد", assetGap: "سجلات الأصول لا تثبت جاهزيتها للاستخدام؛ مراجعة الحقوق غير متصلة بعد.", hasSavedPlan: false };
+    if (configured) return null;
     const planJson = latestStrategicPlan?.planJson || {};
     const planPriorityProducts = Array.isArray(planJson.priorityProducts) ? planJson.priorityProducts : [];
     const planMessaging = Array.isArray(planJson.messaging) ? planJson.messaging : [];
@@ -480,13 +501,13 @@ export default function CampaignWizardPage({
     setCampaignGenerated(true);
   };
 
-  const next = () => {
-    if (step < 5) setStep((current) => current + 1);
+  const changeStep = value => {
+    if (value === step) return;
+    if (configured && (strategy.selection || strategy.checkingSelection || value === 1)) void strategy.refresh();
+    setStep(value);
   };
-
-  const back = () => {
-    if (step > 1) setStep((current) => current - 1);
-  };
+  const next = () => { if (step < 5) changeStep(step + 1); };
+  const back = () => { if (step > 1) changeStep(step - 1); };
 
   const saveCampaignDraft = () => {
     if (configured) { setSaveNotice("حفظ الحملات غير متصل بالخادم بعد؛ لا تُحفظ منتجات فعلية في مخزن الحملات التجريبي."); return; }
@@ -626,7 +647,7 @@ export default function CampaignWizardPage({
         status="معتمد"
       />
 
-      <ProductCatalogSourceNotice source={catalog} note="اختيار وإضافة المنتجات من الكتالوج الفعلي. سجلات الأصول للقراءة فقط؛ الحملة والاستراتيجية والتوليد لا تزال غير متصلة." />
+      <ProductCatalogSourceNotice source={{ ...catalog, refresh: () => strategy.refresh(catalog.refresh) }} note="اختيار وإضافة المنتجات من الكتالوج الفعلي، وقراءة الخطة المعتمدة فقط. حفظ الحملات والتوليد غير متصلين؛ سجلات الأصول للقراءة فقط." />
       <section className="screen-guidance-card">
         <div><span>هدف الشاشة</span><strong>تحويل خطة المتجر والمنتج المختار إلى حملة قابلة للمراجعة.</strong></div>
         <div><span>المدخلات</span><strong>المنتج، الهدف، القناة، الأصول، العرض، الاقتراحات الاستراتيجية والاجتماعية.</strong></div>
@@ -635,7 +656,7 @@ export default function CampaignWizardPage({
         <div><span>ما لا يحدث هنا</span><strong>لا يتم نشر الحملة أو توليد AI حقيقي.</strong></div>
       </section>
 
-      {campaignOrigin === "product-intelligence" && showStarterPanel ? (
+      {!configured && String(campaignOrigin) === "product-intelligence" && showStarterPanel ? (
         <section className="product-intelligence-context-panel">
           <div className="section-title-row">
             <div>
@@ -725,7 +746,8 @@ export default function CampaignWizardPage({
 
       {starterNotice ? <p className="context-demo-note starter-notice-outside">{starterNotice}</p> : null}
 
-      <StepTabs steps={steps} step={step} setStep={setStep} />
+      {configured && <StrategyIntakeStatus strategy={strategy} intake={intake}/>}
+      <StepTabs steps={steps} step={step} setStep={changeStep} />
 
       <div className="wizard-layout">
         <section className="wizard-main">
@@ -833,6 +855,7 @@ export default function CampaignWizardPage({
                   </div>
                 )}
 
+                {configured ? <ApprovedStrategyIntake strategy={strategy} catalog={catalog}/> : <>
                 <div className="store-plan-suggestions">
                   <div className="suggestion-head">
                     <div>
@@ -869,6 +892,8 @@ export default function CampaignWizardPage({
                     <Info label="تنبيه نقص الأصول الاجتماعية" value={storePlanSuggestions.assetGap} />
                   </div>
                 </div>
+
+                </>}
 
                 <Field label="تاريخ البداية" value={startDate} onChange={setStartDate} />
                 <Field label="تاريخ النهاية" value={endDate} onChange={setEndDate} />
