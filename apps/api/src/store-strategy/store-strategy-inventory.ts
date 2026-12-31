@@ -14,14 +14,21 @@ export interface InventoryRevisions {
   assetLibrary: string;
 }
 
+export interface CandidateProduct {
+  productId: string;
+  hasPositivePrice: boolean;
+}
+
 export interface StrategyInventory {
   products: ProductEvidence;
+  candidateProducts: CandidateProduct[];
   assets: AssetEvidence;
   inventoryRevisions: InventoryRevisions;
 }
 
 interface InventoryRow {
   products: ProductEvidence & { revision: string };
+  candidateProducts: CandidateProduct[];
   assets: AssetEvidence & { revision: string };
 }
 
@@ -46,12 +53,20 @@ export async function captureStrategyInventory(
         max(updated_at)::text AS "latestUpdate",
         encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(product_id, version) ORDER BY product_id COLLATE "C"), '[]'::jsonb)::text, 'UTF8')), 'hex') AS revision
       FROM products WHERE workspace_id = $1
+    ), candidates AS (
+      SELECT product_id, coalesce(price > 0, false) AS has_price
+      FROM products
+      WHERE workspace_id = $1 AND status = 'active' AND stock_status = 'available'
+        AND description ~ '[^[:space:]]'
+      ORDER BY product_id COLLATE "C" LIMIT 101
     ), asset_evidence AS (
       SELECT ${ASSET_EVIDENCE_FIELDS},
         encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(id, version) ORDER BY id COLLATE "C"), '[]'::jsonb)::text, 'UTF8')), 'hex') AS revision
       FROM assets WHERE workspace_id = $1
     )
-    SELECT to_jsonb(product_evidence) AS products, to_jsonb(asset_evidence) AS assets
+    SELECT to_jsonb(product_evidence) AS products, to_jsonb(asset_evidence) AS assets,
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('productId', product_id, 'hasPositivePrice', has_price)
+        ORDER BY product_id COLLATE "C"), '[]'::jsonb) FROM candidates) AS "candidateProducts"
     FROM product_evidence CROSS JOIN asset_evidence
     `,
     [workspaceId]
@@ -62,6 +77,7 @@ export async function captureStrategyInventory(
   const { revision: assetLibrary, ...assets } = row.assets;
   return {
     products,
+    candidateProducts: row.candidateProducts,
     assets,
     inventoryRevisions: {
       algorithm: "id-version-sha256-v1",

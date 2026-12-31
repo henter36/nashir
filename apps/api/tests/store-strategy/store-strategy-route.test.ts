@@ -438,6 +438,125 @@ describeDb("local strategy routes with real PostgreSQL", () => {
     );
   });
 
+  it("derives scoped internal recommendations without leaking private inputs and invalidates on source change", async () => {
+    await seed();
+    await completeProfile();
+    await pool.query(
+      `UPDATE store_profiles SET preferred_channels='["instagram","email","google_ads","salla"]'::jsonb WHERE workspace_id='workspace-a'`
+    );
+    await pool.query(
+      "UPDATE products SET stock_status='available',price=849.37 WHERE product_id IN ('product-a','product-b')"
+    );
+    await pool.query(`INSERT INTO products (product_id,workspace_id,name,status,description,stock_status)
+      VALUES ('no-price','workspace-a','SECRET product','active','described','available'),
+        ('no-description','workspace-a','Blank','active','   ','available'),
+        ('limited','workspace-a','Limited','active','described','limited'),
+        ('draft','workspace-a','Draft','draft','described','available'),
+        ('out','workspace-a','Out','active','described','out_of_stock')`);
+    const salesInput = { ...input, businessGoal: "زيادة المبيعات" };
+    const draft = await create({ payload: salesInput });
+    expect(draft.status).toBe(201);
+    const {
+      planId,
+      version,
+      productPriorities,
+      channelStrategy,
+      campaignSuggestions
+    } = draft.body.data;
+    expect(
+      productPriorities.map((p: { productId: string }) => p.productId)
+    ).toEqual(["no-price", "product-a"]);
+    expect(channelStrategy).toEqual({
+      primary: [],
+      secondary: ["instagram"],
+      deferred: ["email", "google_ads", "salla"]
+    });
+    expect(campaignSuggestions).toEqual([
+      expect.objectContaining({
+        productId: "product-a",
+        objective: "زيادة المبيعات",
+        channels: ["instagram"],
+        suggestionId: expect.stringMatching(/^[a-f0-9]{64}$/u)
+      })
+    ]);
+    expect(await create({ payload: salesInput })).toEqual(draft);
+    expect((await approvedRead()).status).toBe(404);
+    const stored = (
+      await pool.query(
+        "SELECT evidence_snapshot FROM store_strategic_plans WHERE id=$1",
+        [planId]
+      )
+    ).rows[0].evidence_snapshot;
+    expect(stored.recommendationEvidence).toMatchObject({
+      ruleVersion: "internal-candidates-v1",
+      selectedProducts: [
+        { productId: "no-price", hasPositivePrice: false },
+        { productId: "product-a", hasPositivePrice: true }
+      ]
+    });
+    expect((await submit(planId, version)).status).toBe(200);
+    expect((await approve(planId, version)).status).toBe(200);
+    const approved = await approvedRead(planId);
+    expect(approved.status).toBe(200);
+    expect(approved.body).toMatchObject({
+      projection: "approved",
+      applicability: "current",
+      data: { campaignSuggestions, productPriorities }
+    });
+    expect(JSON.stringify(approved.body)).not.toMatch(
+      /849\.37|monthlyMarketingBudget|recommendationEvidence|reviewEvidence|SECRET product|Private B|product-b/
+    );
+    await pool.query(
+      "UPDATE products SET stock_status='out_of_stock',version=version+1 WHERE product_id='product-a'"
+    );
+    const stale = await approvedRead(planId);
+    expect(stale.body.applicability).toBe("stale");
+    expect(stale.body.data.campaignSuggestions).toEqual(campaignSuggestions);
+    const awareness = await create({
+      payload: { ...input, businessGoal: "رفع الوعي" },
+      headers: { "idempotency-key": "strategy-awareness" }
+    });
+    expect(awareness.body.data.campaignSuggestions).toEqual([
+      expect.objectContaining({ productId: "no-price", objective: "رفع الوعي" })
+    ]);
+    const unknown = await create({
+      headers: { "idempotency-key": "strategy-unknown-goal" }
+    });
+    expect(unknown.body.data.campaignSuggestions).toEqual([]);
+    expect(unknown.body.data.productPriorities).toHaveLength(1);
+    expect(JSON.stringify(unknown.body.data)).not.toContain(privateGoal);
+    await pool.query(
+      `UPDATE store_profiles SET policy_answers=jsonb_set(policy_answers,'{restrictedProductsExist}','"yes"') WHERE workspace_id='workspace-a'`
+    );
+    const restricted = await create({
+      payload: salesInput,
+      headers: { "idempotency-key": "strategy-restricted" }
+    });
+    expect(restricted.body.data.productPriorities).toEqual([]);
+    expect(restricted.body.data.campaignSuggestions).toEqual([]);
+    expect(restricted.body.data.channelStrategy.secondary).toEqual([]);
+  });
+
+  it("bounds candidate lists and discloses the deterministic selection limit", async () => {
+    await seed();
+    await completeProfile();
+    await pool.query(`INSERT INTO products (product_id,workspace_id,name,status,description,stock_status)
+      SELECT 'candidate-' || lpad(n::text,3,'0'),'workspace-a','Test','active','described','available'
+      FROM generate_series(1,105) AS n`);
+    const draft = await create({
+      payload: { ...input, businessGoal: "رفع الوعي" }
+    });
+    expect(draft.status).toBe(201);
+    expect(draft.body.data.productPriorities).toHaveLength(100);
+    expect(draft.body.data.campaignSuggestions).toHaveLength(100);
+    expect(draft.body.data.productPriorities[99].productId).toBe(
+      "candidate-100"
+    );
+    expect(draft.body.data.limitations).toContainEqual(
+      expect.stringContaining("أول 100 مرشح")
+    );
+  });
+
   it("fails closed when the canonical inventory cannot be read and permits a deliberate retry", async () => {
     await seed();
     // Isolated test database: simulate real source unavailability; never interpret a failed SQL read as empty.

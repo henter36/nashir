@@ -2,7 +2,11 @@ import type { components } from "../../../../src/generated/creator-studio-openap
 import type { AssetEvidence } from "../assets/asset-evidence.js";
 import type { StoreProfile } from "../store-profile/store-profile-repository.js";
 import type { StoreStrategicPlanInput } from "./store-strategy-input.js";
-import type { InventoryRevisions } from "./store-strategy-inventory.js";
+import type {
+  CandidateProduct,
+  InventoryRevisions
+} from "./store-strategy-inventory.js";
+import { deriveRecommendations } from "./store-strategy-recommendations.js";
 
 type Schemas = components["schemas"];
 export type DraftResponse = Schemas["StoreStrategicPlanDraftResponse"];
@@ -24,7 +28,7 @@ export interface DraftEvidence {
   recordedAt: string;
   source: "merchant_declared";
   missingRequiredInputs: MissingInput[];
-  // Only normalized facts actually used by this bounded diagnosis. Never
+  // Only normalized facts actually used by this bounded internal strategy. Never
   // copy arbitrary profile/product text, URLs, prices or provider payloads.
   profileSnapshot: {
     id: string;
@@ -34,6 +38,7 @@ export interface DraftEvidence {
   };
   productSummary: ProductEvidence;
   assetSummary?: AssetEvidence;
+  recommendationEvidence?: ReturnType<typeof deriveRecommendations>["evidence"];
   // Optional only for historical versions captured before the revision proof.
   inventoryRevisions?: InventoryRevisions;
 }
@@ -107,6 +112,7 @@ export function constructDraft(params: {
   profile: StoreProfile;
   profileRevision: string;
   products: ProductEvidence;
+  candidateProducts: CandidateProduct[];
   assets: AssetEvidence;
   inventoryRevisions: InventoryRevisions;
   datedInputs: StoreStrategicPlanInput;
@@ -121,6 +127,13 @@ export function constructDraft(params: {
     recordedAt
   } = params;
   const profileGaps = missingProfileInputs(profile);
+  const recommendations = deriveRecommendations({
+    planId: params.planId,
+    complete: profileGaps.length === 0,
+    profile,
+    candidateProducts: params.candidateProducts,
+    businessGoal: datedInputs.businessGoal
+  });
   // The scoped SQL aggregate is a complete inventory, even when empty.
   // Availability is not asset-use eligibility: metadata never proves rights.
   // An unavailable query fails before construction; never synthesize zero.
@@ -169,9 +182,10 @@ export function constructDraft(params: {
     )
   ];
   const limits = [
-    "هذه مسودة تشخيص من البيانات المتاحة، وليست خطة معتمدة أو توليدًا من مزود ذكاء اصطناعي.",
+    "هذه مسودة داخلية مبنية على قواعد وبيانات متاحة، وليست خطة معتمدة أو توليدًا من مزود ذكاء اصطناعي.",
     "بيانات مكتبة الأصول وصفية فقط؛ لا تثبت صلاحية الملفات أو حقوق الاستخدام أو الجاهزية.",
-    "اتصال القنوات والتحليلات والإشارات الاجتماعية غير متحقق منها."
+    "اتصال القنوات والتحليلات والإشارات الاجتماعية غير متحقق منها.",
+    ...recommendations.limitations
   ];
   if (datedInputs.averageOrderValue === null)
     limits.push("متوسط قيمة الطلب غير معلوم.");
@@ -190,6 +204,7 @@ export function constructDraft(params: {
     },
     productSummary: products,
     assetSummary: assets,
+    recommendationEvidence: recommendations.evidence,
     inventoryRevisions
   };
   const response: DraftResponse = {
@@ -223,12 +238,8 @@ export function constructDraft(params: {
           ? "استكمل بيانات الجمهور وموقعه قبل تحديد التوصيات."
           : "راجع الجمهور المعلن مع أدلة أداء فعلية قبل التوسع."
       ],
-      productPriorities: [],
-      channelStrategy: {
-        primary: [],
-        secondary: [],
-        deferred: declaredMarketingChannels
-      },
+      productPriorities: recommendations.productPriorities,
+      channelStrategy: recommendations.channelStrategy,
       messagingStrategy: [
         "راجع الكلمات والادعاءات والسياسات المعلنة قبل التوصية بمحتوى."
       ],
@@ -241,7 +252,7 @@ export function constructDraft(params: {
           : []),
         "حقوق الاستخدام غير مراجعة؛ لا تستخدم الأصول قبل التحقق."
       ],
-      campaignSuggestions: [],
+      campaignSuggestions: recommendations.campaignSuggestions,
       thirtySixtyNinetyPlan: {
         days30: [
           profileGaps.length
