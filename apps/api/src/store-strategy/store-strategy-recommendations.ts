@@ -19,6 +19,60 @@ const organicChannels = new Set<Channel>([
 
 const maximumCandidates = 100;
 
+function supportedObjective(goal: string): Objective | null {
+  if (goal === "رفع الوعي" || goal === "زيادة المبيعات") return goal;
+  return null;
+}
+
+function recommendationLimitations(params: {
+  eligible: boolean;
+  hasProducts: boolean;
+  hasChannels: boolean;
+  hasSuggestions: boolean;
+  objective: Objective | null;
+  truncated: boolean;
+}): string[] {
+  const {
+    eligible,
+    hasProducts,
+    hasChannels,
+    hasSuggestions,
+    objective,
+    truncated
+  } = params;
+  const limitations = [
+    "المرشحون متساوون في أولوية المراجعة؛ لا يوجد ترتيب أداء أو تأكيد للمخزون الفعلي أو اتصال القنوات."
+  ];
+  if (!eligible)
+    limitations.push(
+      "لا ترشيحات قبل اكتمال البيانات وتصريح المتجر بعدم وجود منتجات مقيدة أو حساسية تنظيمية أو ثقافية."
+    );
+  else if (!hasProducts)
+    limitations.push("لا يوجد منتج نشط بوصف مسجل ومخزون معلن متاح.");
+  if (eligible && truncated)
+    limitations.push(
+      "اقتصر الاختيار على أول 100 مرشح بترتيب المعرف الثابت؛ لا يعني ذلك تفوقها على بقية الكتالوج."
+    );
+  if (hasProducts && !hasChannels)
+    limitations.push(
+      "لا توجد قناة تسويق عضوية معلنة ضمن القنوات المدعومة بالترشيح الداخلي."
+    );
+  if (hasProducts && !objective)
+    limitations.push(
+      "الهدف المعلن غير مطابق لهدف حملة مدعوم؛ لا يُحوّل النص الحر إلى اقتراح تلقائي."
+    );
+  if (
+    hasProducts &&
+    hasChannels &&
+    objective === "زيادة المبيعات" &&
+    !hasSuggestions
+  )
+    limitations.push(
+      "لا توجد ضمن المرشحين منتجات بسعر موجب مسجل لهدف المبيعات."
+    );
+  return limitations;
+}
+
 // These are review candidates, not predictions, live stock confirmation,
 // channel/asset eligibility, content authorization or spending commitments.
 export function deriveRecommendations(params: {
@@ -37,12 +91,7 @@ export function deriveRecommendations(params: {
   const selected = eligible
     ? candidateProducts.slice(0, maximumCandidates)
     : [];
-  const objective: Objective | null =
-    businessGoal === "رفع الوعي"
-      ? "رفع الوعي"
-      : businessGoal === "زيادة المبيعات"
-        ? "زيادة المبيعات"
-        : null;
+  const objective = supportedObjective(businessGoal);
   const secondary = selected.length
     ? declared.filter((channel) => organicChannels.has(channel))
     : [];
@@ -75,36 +124,15 @@ export function deriveRecommendations(params: {
               "اقتراح داخلي مشروط بمراجعة ملاءمة المنتج والهدف والقنوات المعلنة؛ لا اعتماد للمحتوى أو الأصول أو النشر أو الإنفاق."
           }))
       : [];
-  const limitations = [
-    "المرشحون متساوون في أولوية المراجعة؛ لا يوجد ترتيب أداء أو تأكيد للمخزون الفعلي أو اتصال القنوات."
-  ];
-  if (!eligible)
-    limitations.push(
-      "لا ترشيحات قبل اكتمال البيانات وتصريح المتجر بعدم وجود منتجات مقيدة أو حساسية تنظيمية أو ثقافية."
-    );
-  else if (!selected.length)
-    limitations.push("لا يوجد منتج نشط بوصف مسجل ومخزون معلن متاح.");
-  if (eligible && candidateProducts.length > maximumCandidates)
-    limitations.push(
-      "اقتصر الاختيار على أول 100 مرشح بترتيب المعرف الثابت؛ لا يعني ذلك تفوقها على بقية الكتالوج."
-    );
-  if (selected.length && !secondary.length)
-    limitations.push(
-      "لا توجد قناة تسويق عضوية معلنة ضمن القنوات المدعومة بالترشيح الداخلي."
-    );
-  if (selected.length && !objective)
-    limitations.push(
-      "الهدف المعلن غير مطابق لهدف حملة مدعوم؛ لا يُحوّل النص الحر إلى اقتراح تلقائي."
-    );
-  if (
-    selected.length &&
-    secondary.length &&
-    objective === "زيادة المبيعات" &&
-    !campaignSuggestions.length
-  )
-    limitations.push(
-      "لا توجد ضمن المرشحين منتجات بسعر موجب مسجل لهدف المبيعات."
-    );
+  const truncated = eligible && candidateProducts.length > maximumCandidates;
+  const limitations = recommendationLimitations({
+    eligible,
+    hasProducts: selected.length > 0,
+    hasChannels: secondary.length > 0,
+    hasSuggestions: campaignSuggestions.length > 0,
+    objective,
+    truncated
+  });
   return {
     productPriorities,
     channelStrategy,
@@ -115,7 +143,7 @@ export function deriveRecommendations(params: {
       policiesClear,
       objective,
       selectedProducts: selected,
-      truncated: eligible && candidateProducts.length > maximumCandidates
+      truncated
     }
   };
 }

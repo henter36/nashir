@@ -24,6 +24,9 @@ REFRESH = "تحديث الخطة المعتمدة"
 DETACH = "العودة للمدخلات اليدوية"
 STAMP = "2026-12-25T12:00:00Z"
 PRIVATE = "PRIVATE_REVIEW_SENTINEL"
+STEP_TABS = ".step-tabs"
+SALES = "زيادة المبيعات"
+AWARENESS = "رفع الوعي"
 SOURCE_CODES = ["store_profile", "product_catalog", "asset_library", "channel_readiness",
                 "policies", "social_intelligence", "analytics", "dated_strategy_inputs"]
 READ = "nashir.store_profile.read,nashir.products.read,nashir.store_strategy.read"
@@ -47,7 +50,7 @@ def fixture_plan(version=1, applicability="current", empty=False):
             "channelStrategy": {"primary": ["instagram"], "secondary": ["whatsapp"], "deferred": ["email"]},
             "messagingStrategy": [], "assetGaps": ["Rights not verified"], "risks": [], "limitations": [],
             "campaignSuggestions": [] if empty else [{"suggestionId": "s1", "productId": "p1",
-                "channels": ["instagram", "whatsapp"], "objective": "رفع الوعي", "recommendation": "APPROVED-SUGGESTION"}],
+                "channels": ["instagram", "whatsapp"], "objective": AWARENESS, "recommendation": "APPROVED-SUGGESTION"}],
             "thirtySixtyNinetyPlan": {"days30": [], "days60": [], "days90": []},
             "nextAction": None, "confidenceScores": [],
             "sourceInputsSummary": [{"source": code, "status": "available", "asOf": STAMP, "provenance": "canonical_service"} for code in SOURCE_CODES]}
@@ -91,12 +94,12 @@ def seed_real(p):
     real_id = saved["product"]["productId"]
     manual_id = manual["product"]["productId"]
     def recommend():
-        plan = approve_version("رفع الوعي", "positive")
+        plan = approve_version(AWARENESS, "positive")
         assert len(plan["campaignSuggestions"]) == 1
         suggestion = plan["campaignSuggestions"][0]
         assert suggestion["productId"] == real_id
         assert suggestion["channels"] == ["instagram"]
-        assert suggestion["objective"] == "رفع الوعي"
+        assert suggestion["objective"] == AWARENESS
         return plan
     def mutate():
         write(creator, "POST", ROOT + PRODUCT_PATH, {"name": "Changed current source"}, "intake-changed-product")
@@ -114,17 +117,17 @@ def run_fixture(page, calls, mode):
     button.click()
     expect(picker).to_have_value("p1")
     assert calls.count(("GET", LATEST)) > before
-    expect(page.get_by_role("button", name="رفع الوعي", exact=True)).to_have_class("selected")
+    expect(page.get_by_role("button", name=AWARENESS, exact=True)).to_have_class("selected")
     expect(page.get_by_label("اسم الحملة", exact=True)).to_have_value("Merchant manual title")
-    page.locator(".step-tabs").get_by_role("button", name=re.compile("المخرجات المطلوبة")).click()
+    page.locator(STEP_TABS).get_by_role("button", name=re.compile("المخرجات المطلوبة")).click()
     channel_choices = page.locator(".choice-section").filter(has=page.get_by_text("القنوات", exact=True))
     expect(channel_choices.get_by_role("button", name="WhatsApp Business", exact=True)).to_have_class("selected")
     expect(channel_choices.get_by_role("button", name="Email", exact=True)).not_to_have_class("selected")
     page.get_by_role("button", name=DETACH).click()
     expect(channel_choices.get_by_role("button", name="Email", exact=True)).to_have_class("selected")
-    page.locator(".step-tabs").get_by_role("button", name=re.compile("أساسيات الحملة")).click()
+    page.locator(STEP_TABS).get_by_role("button", name=re.compile("أساسيات الحملة")).click()
     expect(picker).to_have_value("p2")
-    expect(page.get_by_role("button", name="زيادة المبيعات", exact=True)).to_have_class("selected")
+    expect(page.get_by_role("button", name=SALES, exact=True)).to_have_class("selected")
     expect(button).to_be_enabled()
     # Freshness changes after rendering but before selection; the click must re-read.
     mode["response"] = fixture_plan(applicability="stale")
@@ -144,7 +147,7 @@ def run_fixture(page, calls, mode):
     # The new version must be explicitly adopted; prior authorization cannot be reused.
     button.click()
     expect(picker).to_have_value("p1")
-    page.get_by_role("button", name="زيادة المبيعات", exact=True).click()
+    page.get_by_role("button", name=SALES, exact=True).click()
     expect(picker).to_have_value("p2")
     for status, response, message in [
         (200, fixture_plan(applicability="unverified"), "لم يتحقق الخادم"),
@@ -179,18 +182,18 @@ def run_real(page, real_id, manual_id, recommend, mutate):
     expect(button).to_be_enabled()
     button.click()
     expect(picker).to_have_value(real_id)
-    expect(page.get_by_role("button", name="رفع الوعي", exact=True)).to_have_class("selected")
-    page.locator(".step-tabs").get_by_role("button", name=re.compile("المخرجات المطلوبة")).click()
+    expect(page.get_by_role("button", name=AWARENESS, exact=True)).to_have_class("selected")
+    page.locator(STEP_TABS).get_by_role("button", name=re.compile("المخرجات المطلوبة")).click()
     channel_choices = page.locator(".choice-section").filter(has=page.get_by_text("القنوات", exact=True))
     expect(channel_choices.get_by_role("button", name="Instagram", exact=True)).to_have_class("selected")
     expect(channel_choices.get_by_role("button", name="Email", exact=True)).not_to_have_class("selected")
-    page.locator(".step-tabs").get_by_role("button", name=re.compile("أساسيات الحملة")).click()
+    page.locator(STEP_TABS).get_by_role("button", name=re.compile("أساسيات الحملة")).click()
     mutate()
     refresh.click()
     expect(panel.get_by_text("تغيرت مصادر الخطة", exact=False)).to_be_visible()
     expect(button).to_have_count(0)
     expect(picker).to_have_value(manual_id)
-    expect(page.get_by_role("button", name="زيادة المبيعات", exact=True)).to_have_class("selected")
+    expect(page.get_by_role("button", name=SALES, exact=True)).to_have_class("selected")
     print("PASS real PostgreSQL/API: empty goal, approved generated recommendation adoption, exact product/goal/channel, actual source change restores manual inputs")
 
 with sync_playwright() as p:
