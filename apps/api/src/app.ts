@@ -9,6 +9,8 @@ import Fastify, {
 
 import type { AssetMetadataRepository } from "./assets/asset-metadata-repository.js";
 import { assetMetadataPlugin } from "./assets/asset-metadata-route.js";
+import type { DataSourceRepository } from "./data-sources/data-source-repository.js";
+import { dataSourcePlugin } from "./data-sources/data-source-route.js";
 import type { AuditRepository } from "./audit/audit-repository.js";
 import type { AuthConfig } from "./auth-config.js";
 import { createAuthGuardHook, type JwksGetKey } from "./auth-guard.js";
@@ -41,6 +43,7 @@ declare module "fastify" {
   interface FastifyContextConfig {
     strategyRequestId?: boolean;
     assetRequestId?: boolean;
+    dataSourceRequestId?: boolean;
   }
   interface FastifyRequest {
     requestContext?: RequestContext;
@@ -255,6 +258,7 @@ export interface BuildAppOptions extends FastifyServerOptions {
   storeProfileRepository?: StoreProfileRepository;
   storeStrategyRepository?: StoreStrategicPlanRepository;
   assetMetadataRepository?: AssetMetadataRepository;
+  dataSourceRepository?: DataSourceRepository;
   idempotencyRepository?: IdempotencyRepository;
   auditRepository?: AuditRepository;
   // Set only by the bootstrap layer when NASHIR_ENABLE_LOCAL_E2E_AUTH is
@@ -276,6 +280,7 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     storeProfileRepository,
     storeStrategyRepository,
     assetMetadataRepository,
+    dataSourceRepository,
     idempotencyRepository,
     auditRepository,
     localE2eAuthGuardHook,
@@ -352,6 +357,18 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     );
   }
 
+  if (
+    dataSourceRepository &&
+    (!localE2eAuthGuardHook ||
+      !workspaceContextGuardHook ||
+      authConfig ||
+      process.env.NODE_ENV?.trim().toLowerCase() === "production")
+  ) {
+    throw new Error(
+      "Data source routes require explicit local E2E auth and workspace membership."
+    );
+  }
+
   // Request-context plumbing runs at onRequest -- the earliest hook, before
   // body parsing -- so unauthorized or malformed requests are rejected
   // without the cost or risk of parsing their payload. /health is identified
@@ -372,7 +389,8 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     const correlationId = resolveCorrelationId(
       request.headers,
       request.routeOptions.config?.strategyRequestId === true ||
-        request.routeOptions.config?.assetRequestId === true
+        request.routeOptions.config?.assetRequestId === true ||
+        request.routeOptions.config?.dataSourceRequestId === true
     );
     request.correlationId = correlationId;
 
@@ -506,6 +524,17 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
   ) {
     app.register(assetMetadataPlugin, {
       assetMetadataRepository,
+      workspaceContextGuardHook
+    });
+  }
+
+  if (
+    dataSourceRepository &&
+    workspaceContextGuardHook &&
+    localE2eAuthGuardHook
+  ) {
+    app.register(dataSourcePlugin, {
+      dataSourceRepository,
       workspaceContextGuardHook
     });
   }

@@ -1,11 +1,15 @@
 import type {
   FastifyPluginCallback,
   FastifyReply,
-  FastifyRequest,
-  onRequestHookHandler
+  FastifyRequest
 } from "fastify";
-import { createHttpErrorResponse } from "../error-model.js";
-import { evaluatePermissionGuard } from "../permission-guard.js";
+import {
+  sendMetadataError as sendError,
+  metadataNotFound as notFound,
+  metadataBadRequest,
+  requireLocalMetadataPermission as requirePermission,
+  installLocalMetadataHttp
+} from "../local-metadata-http.js";
 import { parseAssetExpectedVersion } from "./asset-metadata-input.js";
 import type { AssetMetadataRepository } from "./asset-metadata-repository.js";
 
@@ -25,59 +29,7 @@ interface Params {
   assetId?: string;
 }
 
-function sendError(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  statusCode: number,
-  code: string,
-  message: string
-) {
-  const error = createHttpErrorResponse({
-    code,
-    message,
-    statusCode,
-    correlationId: request.correlationId
-  });
-  return reply.code(error.statusCode).send(error.body);
-}
-function notFound(request: FastifyRequest, reply: FastifyReply) {
-  return sendError(request, reply, 404, "NOT_FOUND", "Resource not found.");
-}
-function badRequest(request: FastifyRequest, reply: FastifyReply) {
-  return sendError(
-    request,
-    reply,
-    400,
-    "BAD_REQUEST",
-    "Invalid asset request."
-  );
-}
-function requirePermission(permission: string): onRequestHookHandler {
-  return (request, reply, done) => {
-    const ctx = request.requestContext;
-    const params = request.params as Params;
-    if (
-      !request.localE2eAuth ||
-      !request.verifiedIdentityContext ||
-      ctx?.workspaceId !== params.workspaceId ||
-      ctx.actorId !== request.verifiedIdentityContext.actorId
-    ) {
-      notFound(request, reply);
-      return;
-    }
-    if (
-      !evaluatePermissionGuard({
-        requiredPermission: permission,
-        grantedPermissions: ctx.grantedPermissions ?? [],
-        requestContext: ctx
-      }).ok
-    ) {
-      sendError(request, reply, 403, "FORBIDDEN", "Forbidden.");
-      return;
-    }
-    done();
-  };
-}
+const badRequest = metadataBadRequest("Invalid asset request.");
 
 function parseListQuery(
   query: Record<string, unknown>
@@ -110,30 +62,7 @@ export const assetMetadataPlugin: FastifyPluginCallback<Options> = (
     config: { assetRequestId: true },
     onRequest: [workspaceContextGuardHook, requirePermission(MANAGE)]
   };
-  app.addHook("onSend", (_request, reply, payload, next) => {
-    reply.header("Cache-Control", "no-store");
-    next(null, payload);
-  });
-  // Database/JSON parser details may include merchant metadata. Do not log them.
-  app.setErrorHandler((error, request, reply) => {
-    if (
-      error &&
-      typeof error === "object" &&
-      "statusCode" in error &&
-      typeof error.statusCode === "number" &&
-      error.statusCode >= 400 &&
-      error.statusCode < 500
-    )
-      return badRequest(request, reply);
-    request.log.error("Asset metadata request failed.");
-    return sendError(
-      request,
-      reply,
-      500,
-      "INTERNAL_SERVER_ERROR",
-      "Internal server error."
-    );
-  });
+  installLocalMetadataHttp(app, badRequest, "Asset metadata request failed.");
 
   app.get<{ Params: Params }>(PATH, readOptions, async (request, reply) => {
     const query = parseListQuery(request.query as Record<string, unknown>);
