@@ -168,32 +168,26 @@ export default function LiveDataSourcesHub({styles}) {
     event.preventDefault();
     if (!detail.source || !begin()) return;
     try {
-      // Advisory stale-edit check; atomic compare-and-swap requires a new API contract.
-      const current = await api.get(detail.source.id);
-      if (current.updatedAt !== detail.source.updatedAt || current.displayName !== detail.source.displayName) {
-        setDetail({status:"ready",source:current,error:""});
-        setName(current.displayName);
-        setNotice("تغير المصدر منذ فتحه. راجع الاسم الحالي قبل إعادة التعديل.");
-        return;
-      }
-      const source=await api.update(detail.source.id,name);
+      const source=await api.update(detail.source.id,name,detail.source.version);
       setDetail({status:"ready",source,error:""});
       setName(source.displayName);
       setNotice("تم حفظ اسم المصدر.");
     } catch (error) {
       setNotice(uncertainResult(error) ? withRequestId("تعذر التحقق من التعديل. أعد اختيار المصدر بعد تحديث القائمة.",error) : errorText(error));
-      resetDetail();
+      if (error.errorCode==="conflict.version_mismatch") await loadDetail(detail.source.id);
+      else resetDetail();
     } finally { await refresh(); end(); }
   }
   async function remove() {
     if (!detail.source || !confirmDelete || !begin()) return;
     try {
-      await api.remove(detail.source.id);
+      await api.remove(detail.source.id,detail.source.version);
       setNotice("تم حذف المصدر.");
       resetDetail();
     } catch (error) {
       setNotice(uncertainResult(error) ? withRequestId("تعذر التحقق من الحذف. تحقق من القائمة قبل إعادة المحاولة.",error) : errorText(error));
-      resetDetail();
+      if (error.errorCode==="conflict.version_mismatch") await loadDetail(detail.source.id);
+      else resetDetail();
     } finally { await refresh(); end(); }
   }
   async function loadMore() {

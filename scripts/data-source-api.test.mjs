@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { makeDataSourceApi, sourceCreateBody, sourceUpdateBody, fetchSourceBatch } from "../src/utils/dataSourceApi.js";
 
 const config={baseUrl:"http://local.invalid",workspaceId:"workspace-a",configured:true,accessToken:"test-token"};
-const row={id:"id-a",workspaceId:"workspace-a",displayName:"Name",type:"Store",provider:"Declared",connectionStatus:"not_connected",lastSyncStatus:null,createdAt:"2026-12-01T00:00:00Z",updatedAt:"2026-12-01T00:00:00Z"};
+const row={id:"id-a",workspaceId:"workspace-a",displayName:"Name",type:"Store",provider:"Declared",connectionStatus:"not_connected",lastSyncStatus:null,version:1,createdAt:"2026-12-01T00:00:00Z",updatedAt:"2026-12-01T00:00:00Z"};
 function response(data,status=200) {
   return new Response(status===204?null:JSON.stringify(data),{status});
 }
@@ -23,8 +23,8 @@ test("data source API exact HTTP methods, envelope, scoped headers and idempoten
   });
   await api.create(row,"retry-key");
   await api.get(row.id);
-  await api.update(row.id,"New");
-  await api.remove(row.id);
+  await api.update(row.id,"New",1);
+  await api.remove(row.id,2);
   assert.deepEqual(calls.map(c=>[c.method,c.url]),[
     ["POST","http://local.invalid/workspaces/workspace-a/data-sources"],
     ["GET","http://local.invalid/workspaces/workspace-a/data-sources/id-a"],
@@ -36,6 +36,11 @@ test("data source API exact HTTP methods, envelope, scoped headers and idempoten
   assert.equal(calls[0].headers.Authorization,"Bearer test-token");
   assert.deepEqual(JSON.parse(calls[2].body),{displayName:"New"});
   assert.equal(calls[3].body,undefined);
+  assert.equal(calls[2].headers["X-Resource-Version"],"1");
+  assert.equal(calls[3].headers["X-Resource-Version"],"2");
+  await assert.rejects(api.update(row.id,"Unsafe",undefined),{status:422});
+  assert.throws(()=>api.remove(row.id,0),{status:422});
+  assert.equal(calls.length,4);
 });
 test("real envelope list follows cursor and preserves genuine empty; rejects wrong workspace, fabricated shape and bad metadata",async()=>{
   const pages=[];
@@ -50,7 +55,7 @@ test("real envelope list follows cursor and preserves genuine empty; rejects wro
   assert.equal(pages.length,2);
   const empty=makeDataSourceApi(config,async()=>response({data:[],meta:{count:0,hasMore:false,nextCursor:null}}));
   assert.deepEqual(await empty.list(),{rows:[],nextCursor:null});
-  for(const invalid of [{...row,workspaceId:"another"},{...row,connectionStatus:"scan_completed"},{...row,lastSyncStatus:undefined},{...row,id:""}]){
+  for(const invalid of [{...row,workspaceId:"another"},{...row,connectionStatus:"scan_completed"},{...row,lastSyncStatus:undefined},{...row,id:""},{...row,version:undefined},{...row,version:0}]){
     const bad=makeDataSourceApi(config,async()=>response({data:[invalid],meta:{count:1,hasMore:false,nextCursor:null}}));
     await assert.rejects(bad.list(),{status:0});
   }
@@ -73,6 +78,7 @@ test("repeat IDs, repeated cursors, incomplete traversal and network errors fail
   for(const status of [401,403,404,408,409,422,500]){
     await assert.rejects(makeDataSourceApi(config,async()=>response({requestId:"r"},status)).list(),{status,requestId:"r"});
   }
+  await assert.rejects(makeDataSourceApi(config,async()=>response({errorCode:"conflict.version_mismatch",requestId:"r"},409)).update(row.id,"Stale",1),{status:409,errorCode:"conflict.version_mismatch"});
   await assert.rejects(makeDataSourceApi(config,async()=>{throw Error("network");}).list(),{status:0});
-  await assert.rejects(makeDataSourceApi(config,async()=>response({},200)).remove(row.id),{status:0});
+  await assert.rejects(makeDataSourceApi(config,async()=>response({},200)).remove(row.id,1),{status:0});
 });

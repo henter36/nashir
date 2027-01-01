@@ -28,7 +28,7 @@ ROW = ".live-source-row"
 EDIT_NAME = "اسم المصدر المعدل"
 DELETE_BUTTON = "حذف المصدر"
 
-def request(path, method="GET", body=None, key=None):
+def request(path, method="GET", body=None, key=None, version=None):
     headers = dict(AUTH)
     data = None
     if body is not None:
@@ -36,6 +36,8 @@ def request(path, method="GET", body=None, key=None):
         headers["Content-Type"] = "application/json"
     if key:
         headers["Idempotency-Key"] = key
+    if version is not None:
+        headers["X-Resource-Version"]=str(version)
     # Fixed loopback target and explicit API path/method allowlist; never
     # construct an arbitrary URL from server-returned content.
     if not re.fullmatch(r"/workspaces/workspace-[ab]/data-sources(?:/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?", path):
@@ -107,7 +109,7 @@ with sync_playwright() as p:
             headers["x-nashir-granted-permissions"]="nashir.data_sources.manage"
         if flags["deny_write"] and req.method in ("POST","PATCH","DELETE"):
             headers["x-nashir-granted-permissions"]="nashir.data_sources.read"
-        calls.append((req.method,req.url,headers.get("idempotency-key"),req.post_data))
+        calls.append((req.method,req.url,headers.get("idempotency-key"),req.post_data,headers.get("x-resource-version")))
         if flags["lose"] and req.method=="POST" and req.url.endswith(A):
             flags["lose"]-=1
             result=route.fetch(headers=headers)
@@ -138,7 +140,7 @@ with sync_playwright() as p:
     persisted=request(A)["data"]
     assert len(persisted)==1 and persisted[0]["displayName"]==NAME
     original=persisted[0]
-    request(A+"/"+original["id"],"PATCH",{"displayName":"CHANGED-SINCE-RECEIPT"})
+    request(A+"/"+original["id"],"PATCH",{"displayName":"CHANGED-SINCE-RECEIPT"},version=original["version"])
     page.get_by_role("button",name="التحقق بإعادة طلب الحفظ").click()
     expect(page.get_by_text("مرجع الطلب: timeout-replay",exact=False)).to_be_visible()
     expect(page.get_by_label("اسم المصدر",exact=True)).to_be_disabled()
@@ -158,18 +160,19 @@ with sync_playwright() as p:
     page.locator(ROW).filter(has_text="CHANGED-SINCE-RECEIPT").click()
     expect(page.get_by_label(EDIT_NAME)).to_have_value("CHANGED-SINCE-RECEIPT")
     assert any(c[0]=="GET" and c[1].endswith(A+"/"+original["id"]) for c in calls)
-    request(A+"/"+original["id"],"PATCH",{"displayName":"CONCURRENT-EDIT"})
+    request(A+"/"+original["id"],"PATCH",{"displayName":"CONCURRENT-EDIT"},version=2)
     page.get_by_label(EDIT_NAME).fill("STALE-EDIT")
     page.get_by_role("button",name="حفظ التعديل").click()
     expect(page.get_by_text("تغير المصدر منذ فتحه.",exact=False)).to_be_visible()
     expect(page.get_by_label(EDIT_NAME)).to_have_value("CONCURRENT-EDIT")
-    assert not any(c[0]=="PATCH" for c in calls)
+    assert [c[4] for c in calls if c[0]=="PATCH"]==["2"]
     page.get_by_label(EDIT_NAME).fill("RENAMED-SOURCE")
     page.get_by_role("button",name="حفظ التعديل").click()
     expect(page.get_by_text("تم حفظ اسم المصدر.",exact=True)).to_be_visible()
     expect(page.locator(ROW).filter(has_text="RENAMED-SOURCE")).to_be_visible()
     assert request(A+"/"+original["id"])["data"]["displayName"]=="RENAMED-SOURCE"
     assert all(set(json.loads(c[3]))=={"displayName"} for c in calls if c[0]=="PATCH")
+    assert [c[4] for c in calls if c[0]=="PATCH"]==["2","3"]
     print("PASS persisted across reload, real detail and PATCH only displayName")
     link_fixture()
     page.get_by_role("button",name=DELETE_BUTTON,exact=True).click()
@@ -184,10 +187,16 @@ with sync_playwright() as p:
     unlinked=seed_source(A,"UNLINKED-SOURCE","source-unlinked-001")
     page.get_by_role("button",name=RELOAD).click()
     page.locator(ROW).filter(has_text="UNLINKED-SOURCE").click()
+    expect(page.get_by_label(EDIT_NAME)).to_have_value("UNLINKED-SOURCE")
+    request(A+"/"+unlinked["id"],"PATCH",{"displayName":"UNLINKED-CHANGED"},version=unlinked["version"])
+    page.get_by_role("button",name=DELETE_BUTTON,exact=True).click()
+    page.get_by_role("button",name="تأكيد الحذف النهائي").click()
+    expect(page.get_by_text("تغير المصدر منذ فتحه.",exact=False)).to_be_visible()
+    expect(page.get_by_label(EDIT_NAME)).to_have_value("UNLINKED-CHANGED")
     page.get_by_role("button",name=DELETE_BUTTON,exact=True).click()
     page.get_by_role("button",name="تأكيد الحذف النهائي").click()
     expect(page.get_by_text("تم حذف المصدر.",exact=True)).to_be_visible()
-    expect(page.locator(ROW).filter(has_text="UNLINKED-SOURCE")).to_have_count(0)
+    expect(page.locator(ROW).filter(has_text="UNLINKED-CHANGED")).to_have_count(0)
     assert unlinked["id"] not in [source["id"] for source in request(A)["data"]]
     print("PASS explicit delete confirmation, real FK conflict, unlinked 204")
     for index in range(51):

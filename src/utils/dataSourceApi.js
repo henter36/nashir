@@ -11,10 +11,11 @@ const messages = {
 };
 
 export class DataSourceApiError extends Error {
-  constructor(status, requestId = "") {
-    super(messages[status] || "تعذر التحقق من نتيجة الطلب. أعد المحاولة.");
+  constructor(status, requestId = "", errorCode = "") {
+    super(errorCode === "conflict.version_mismatch" ? "تغير المصدر منذ فتحه. راجع النسخة الحالية قبل إعادة المحاولة." : messages[status] || "تعذر التحقق من نتيجة الطلب. أعد المحاولة.");
     this.name = "DataSourceApiError";
     this.status = status;
+    this.errorCode = errorCode;
     this.requestId = typeof requestId === "string" && /^[A-Za-z0-9_.:-]{1,120}$/.test(requestId) ? requestId : "";
   }
 }
@@ -34,11 +35,16 @@ export {createIdempotencyKey as newSourceKey} from "./productCatalogApi.js";
 export const sourceIntentTime = () => Date.now();
 export const sourceIntentExpired = time => sourceIntentTime()-time >= 23*60*60*1000;
 
+function validVersion(version) { return Number.isInteger(version) && version >= 1 && version <= 2147483647; }
+function versionHeader(version) {
+  if (!validVersion(version)) throw new DataSourceApiError(422);
+  return {"X-Resource-Version":String(version)};
+}
 function validSource(source, workspaceId, id) {
   return source && typeof source === "object" &&
     source.workspaceId === workspaceId && (!id || source.id === id) &&
     ["id", "displayName", "type", "provider"].every(field => typeof source[field] === "string" && source[field].trim()) &&
-    statuses.has(source.connectionStatus) &&
+    statuses.has(source.connectionStatus) && validVersion(source.version) &&
     (source.lastSyncStatus === null || typeof source.lastSyncStatus === "string") &&
     ["createdAt", "updatedAt"].every(field => typeof source[field] === "string" && Number.isFinite(Date.parse(source[field])));
 }
@@ -82,7 +88,7 @@ export function makeDataSourceApi(config = getProductCatalogApiConfig(), fetchIm
       const response = await fetchImpl(path, { ...options, headers, signal: controller.signal });
       if (!response.ok) {
         const error = await response.json().catch(() => null);
-        throw new DataSourceApiError(response.status, error?.requestId);
+        throw new DataSourceApiError(response.status, error?.requestId, error?.errorCode);
       }
       if (response.status !== expectedStatus) throw new DataSourceApiError(0);
       return expectedStatus === 204 ? null : await response.json();
@@ -110,9 +116,9 @@ export function makeDataSourceApi(config = getProductCatalogApiConfig(), fetchIm
     create: async (input, key) => exactSource(await request(collection, 201, {
       method: "POST", headers: {"Idempotency-Key": key}, body: JSON.stringify(sourceCreateBody(input))
     }), config),
-    update: async (id, name) => exactSource(await request(detailPath(id), 200, {
-      method: "PATCH", body: JSON.stringify(sourceUpdateBody(name))
+    update: async (id, name, version) => exactSource(await request(detailPath(id), 200, {
+      method: "PATCH", headers:versionHeader(version), body: JSON.stringify(sourceUpdateBody(name))
     }), config, id),
-    remove: id => request(detailPath(id), 204, {method: "DELETE"})
+    remove: (id,version) => request(detailPath(id), 204, {method: "DELETE",headers:versionHeader(version)})
   };
 }
