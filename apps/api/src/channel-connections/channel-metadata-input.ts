@@ -50,12 +50,23 @@ export function isChannelRole(role: unknown): role is ChannelRole {
 export function fingerprint(intent: unknown): string {
   return createHash("sha256").update(JSON.stringify(intent)).digest("hex");
 }
+// Canonically round-trip the calendar through ISO without truncating the
+// original six fractional digits passed to Postgres. Date.parse alone may
+// normalize an impossible calendar date.
+export function isCanonicalCursorTimestamp(value: string): boolean {
+  const milliseconds = Date.parse(value);
+  return (
+    !value.startsWith("0000") &&
+    Number.isFinite(milliseconds) &&
+    new Date(milliseconds).toISOString() === value.slice(0, 23) + "Z"
+  );
+}
 const cursorInput = z
   .object({
     timestamp: z
       .string()
       .datetime({ precision: 6 })
-      .refine((v) => !v.startsWith("0000") && Number.isFinite(Date.parse(v))),
+      .refine(isCanonicalCursorTimestamp),
     id: text
   })
   .strict();

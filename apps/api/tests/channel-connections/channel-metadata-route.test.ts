@@ -188,7 +188,7 @@ describeDb(
         status,
         errorCode,
         requestId: "channel-request",
-        retryable: status === 500
+        retryable: status === 500 || status === 503
       });
     }
     async function readyChannel() {
@@ -643,6 +643,80 @@ describeDb(
       expect(
         (await remove(data.id, confirmation.body.data.confirmationId)).status
       ).toBe(204);
+    });
+    it("bounds blocked database writes, responds with a sanitized 503, and rolls back before reuse", async () => {
+      const channel = await readyChannel();
+      const lock = await pool.connect();
+      try {
+        await lock.query("BEGIN");
+        await lock.query(
+          "SELECT id FROM channel_connections WHERE id=$1 FOR UPDATE",
+          [channel.id]
+        );
+        const start = Date.now();
+        const result = await patch(channel.id);
+        expect(Date.now() - start).toBeLessThan(9000);
+        error(result, 503, "service.unavailable");
+        expect(result.body).not.toHaveProperty("details");
+        expect(JSON.stringify(result.body)).not.toContain("statement timeout");
+        expect((await counts()).audit).toBe(1);
+      } finally {
+        await lock.query("ROLLBACK");
+        lock.release();
+      }
+      const detail = await request({
+        method: "GET",
+        url: A + "/" + channel.id
+      });
+      expect(detail.body.data).toEqual(channel);
+      expect((await patch(channel.id)).status).toBe(200);
+      expect((await counts()).audit).toBe(2);
+    }, 15000);
+    it("rejects impossible calendar cursor timestamps and preserves valid leap-day microseconds", async () => {
+      const cursor = (timestamp: string) =>
+        Buffer.from(JSON.stringify({ timestamp, id: "first" })).toString(
+          "base64url"
+        );
+      for (const timestamp of [
+        "2025-02-31T00:00:00.000000Z",
+        "2025-02-29T00:00:00.000000Z",
+        "2024-04-31T00:00:00.000000Z",
+        "0000-01-01T00:00:00.000000Z",
+        "2024-01-01T24:00:00.000000Z"
+      ]) {
+        error(
+          await request({
+            method: "GET",
+            url: A + "?cursor=" + cursor(timestamp)
+          }),
+          400,
+          "validation.failed"
+        );
+      }
+      expect(
+        (
+          await request({
+            method: "GET",
+            url: A + "?cursor=" + cursor("2024-02-29T00:00:00.000001Z")
+          })
+        ).status
+      ).toBe(200);
+      await pool.query(
+        "INSERT INTO channel_connections(id,workspace_id,provider,channel_type,display_name,version,created_at,updated_at) VALUES ('first','workspace-a','manual','social','First',1,'2024-02-29T00:00:00.000001Z','2024-02-29T00:00:00.000001Z'),('second','workspace-a','manual','social','Second',1,'2024-02-29T00:00:00.000002Z','2024-02-29T00:00:00.000002Z')"
+      );
+      const first = await request({ method: "GET", url: A + "?limit=1" });
+      expect(first.body.data[0].id).toBe("second");
+      expect(
+        JSON.parse(
+          Buffer.from(first.body.meta.nextCursor, "base64url").toString()
+        ).timestamp
+      ).toBe("2024-02-29T00:00:00.000002Z");
+      const second = await request({
+        method: "GET",
+        url: A + "?limit=1&cursor=" + first.body.meta.nextCursor
+      });
+      expect(second.body.data[0].id).toBe("first");
+      expect(second.body.meta.hasMore).toBe(false);
     });
     it("lists scoped pages using opaque cursors; rejects invalid limits and foreign writes", async () => {
       await pool.query(

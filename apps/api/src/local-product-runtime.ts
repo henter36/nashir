@@ -90,11 +90,18 @@ export function createLocalProductRuntimeDependencies(
     );
   }
 
-  const pool = new Pool({ connectionString: databaseUrl });
-  pool.on("error", (err) => {
+  // Local runtime only: bound queue/connection acquisition and both server
+  // execution and client response waits. The server deadline fires first.
+  const pool = new Pool({
+    connectionString: databaseUrl,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 5000,
+    query_timeout: 7000,
+    idle_in_transaction_session_timeout: 10000
+  });
+  pool.on("error", () => {
     console.error(
-      "Unexpected error on idle local Product runtime database client",
-      err
+      "Unexpected error on idle local Product runtime database client"
     );
   });
 

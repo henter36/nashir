@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { QueryResult, QueryResultRow } from "pg";
 
+import { isDatabaseTransportFailure } from "../local-database-errors.js";
 import type { JsonValue } from "../idempotency/idempotency-types.js";
 import type { AuditEvent, CreateAuditEventInput } from "./audit-types.js";
 
@@ -13,7 +14,7 @@ export interface PgQueryable {
 }
 
 export interface PgTransactionClient extends PgQueryable {
-  release(): void;
+  release(destroy?: boolean): void;
 }
 
 export interface PgTransactionProvider {
@@ -65,20 +66,27 @@ export class AuditRepository {
     operation: (client: PgQueryable) => Promise<T>
   ): Promise<T> {
     const client = await this.db.connect();
+    let discard = false;
     try {
       await client.query("BEGIN");
       const result = await operation(client);
       await client.query("COMMIT");
       return result;
     } catch (error) {
-      try {
-        await client.query("ROLLBACK");
-      } catch {
-        // Preserve the original transaction error if rollback itself fails.
+      // A client-side read deadline or disconnected transport may leave an
+      // in-flight query. Never return that client to the pool. If rollback
+      // fails for any reason the session is also unsafe to reuse.
+      discard = isDatabaseTransportFailure(error);
+      if (!discard) {
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          discard = true;
+        }
       }
       throw error;
     } finally {
-      client.release();
+      client.release(discard);
     }
   }
 

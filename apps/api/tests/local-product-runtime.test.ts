@@ -1,3 +1,5 @@
+import { createServer, type Socket } from "node:net";
+import { isLocalDatabaseUnavailable } from "../src/local-database-errors.js";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 
@@ -140,6 +142,47 @@ describe("local Product runtime bootstrap wiring", () => {
     );
   });
 
+  it("bounds a stalled PostgreSQL connection handshake in the actual local runtime pool", async () => {
+    const sockets = new Set<Socket>();
+    // Local loopback only, accepts TCP without replying to PostgreSQL startup.
+    const server = createServer((socket) => {
+      sockets.add(socket);
+      socket.on("error", () => {});
+      socket.on("close", () => sockets.delete(socket));
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw Error("Expected loopback port");
+    const runtime = createLocalProductRuntimeDependencies({
+      env: {
+        NODE_ENV: "test",
+        DATABASE_URL:
+          "postgres://local@127.0.0.1:" + address.port + "/local_test",
+        [LOCAL_PRODUCT_RUNTIME_REQUEST_ENV]: "true"
+      },
+      workspaceMembershipResolver: () => ({ outcome: "member" })
+    });
+    try {
+      if (!runtime?.buildAppOptions.channelMetadataRepository)
+        throw Error("Expected local channel repository");
+      const start = Date.now();
+      await expect(
+        runtime.buildAppOptions.channelMetadataRepository.list(
+          "workspace-a",
+          {}
+        )
+      ).rejects.toSatisfy(isLocalDatabaseUnavailable);
+      expect(Date.now() - start).toBeLessThan(6000);
+    } finally {
+      await runtime?.close();
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 10000);
   it("keeps health available and registers accepted Product routes in local/dev runtime", async () => {
     const app = buildLocalRuntimeApp({
       NODE_ENV: "development",

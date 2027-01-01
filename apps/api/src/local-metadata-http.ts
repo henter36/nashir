@@ -5,6 +5,7 @@ import type {
   onRequestHookHandler
 } from "fastify";
 import { createHttpErrorResponse } from "./error-model.js";
+import { isLocalDatabaseUnavailable } from "./local-database-errors.js";
 import { evaluatePermissionGuard } from "./permission-guard.js";
 
 // Common local-only metadata HTTP boundary. The calling plugin still declares
@@ -90,6 +91,14 @@ export function installLocalMetadataHttp(
     )
       return badRequest(request, reply);
     request.log.error(logMessage);
+    if (isLocalDatabaseUnavailable(error))
+      return sendMetadataError(
+        request,
+        reply,
+        503,
+        "SERVICE_UNAVAILABLE",
+        "Database service temporarily unavailable. Verify the result before retrying a write."
+      );
     return sendMetadataError(
       request,
       reply,
