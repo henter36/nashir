@@ -19,6 +19,7 @@ if (
 ):
     raise SystemExit("Isolated loopback channel browser DB required.")
 ORIGIN = "http://127.0.0.1:5173"
+JSON_MEDIA_TYPE = "application/json"
 A = "/workspaces/workspace-a/channel-connections"
 B = "/workspaces/workspace-b/channel-connections"
 S = "/workspaces/workspace-a/data-sources"
@@ -55,7 +56,7 @@ def request(path, method="GET", body=None, key=None, confirm=None, version=None,
         raise ValueError("Only isolated workspace fixture requests are permitted.")
     headers = dict(auth)
     if body is not None:
-        headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = JSON_MEDIA_TYPE
     if key:
         headers["Idempotency-Key"] = key
     if confirm:
@@ -116,7 +117,7 @@ def intercept_request(route,calls,flags):
         payload = result.json()
         # The server committed a valid revision, but transport returned a stale acknowledgement.
         payload["data"]["version"] = int(headers["x-resource-version"])
-        route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+        route.fulfill(status=200, content_type=JSON_MEDIA_TYPE, body=json.dumps(payload))
         return
     if flags["lose"] and req.method=="POST" and req.url.endswith(A):
         result=route.fetch(headers=headers)
@@ -127,7 +128,7 @@ def intercept_request(route,calls,flags):
             data(A+"/"+record["id"],"PATCH",{"displayName":"RENAMED-AFTER-RECEIPT"},version=1)
             route.abort("failed")
         else:
-            route.fulfill(status=408, content_type="application/json", body=json.dumps({"requestId":"channel-timeout"}))
+            route.fulfill(status=408, content_type=JSON_MEDIA_TYPE, body=json.dumps({"requestId":"channel-timeout"}))
     else:
         route.continue_(headers=headers)
 
