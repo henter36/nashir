@@ -107,7 +107,9 @@ export const dataSourcePlugin: FastifyPluginCallback<Options> = (
       requirePermission("nashir.data_sources.manage")
     ]
   };
-  app.addHook("onReady", async () => repository.assertReady());
+  app.addHook("onReady", async () => {
+    await repository.assertReady();
+  });
   installLocalMetadataHttp(
     app,
     badRequest,

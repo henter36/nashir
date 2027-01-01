@@ -236,7 +236,7 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
     );
     expect(await counts()).toEqual({ sources: 1, audit: 2, replay: 1 });
   });
-  it("has five contracted operations, no unapproved channel operations or implicit HEAD", async () => {
+  it("has five contracted DataSource operations and no implicit HEAD", async () => {
     for (const method of ["GET", "POST"] as const)
       expect(
         app.hasRoute({ method, url: "/workspaces/:workspaceId/data-sources" })
@@ -252,12 +252,6 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
       app.hasRoute({
         method: "HEAD",
         url: "/workspaces/:workspaceId/data-sources"
-      })
-    ).toBe(false);
-    expect(
-      app.hasRoute({
-        method: "POST",
-        url: "/workspaces/:workspaceId/channel-connections"
       })
     ).toBe(false);
   });

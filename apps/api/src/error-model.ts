@@ -76,6 +76,7 @@ function mapErrorCode(input: CreateErrorModelInput): string {
     REQUEST_CONTEXT_REQUIRED: "permission.denied",
     VALIDATION_FAILED: "validation.failed",
     VERSION_CONFLICT: "conflict.version_mismatch",
+    REVIEW_REQUIRED: "review.required",
     VERIFIED_IDENTITY_REQUIRED: "permission.denied",
     WORKSPACE_ID_REQUIRED: "validation.failed",
     WORKSPACE_MEMBERSHIP_UNAVAILABLE: "service.unavailable"

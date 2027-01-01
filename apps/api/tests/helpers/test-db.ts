@@ -73,6 +73,7 @@ export function runMigrationsForTestDatabase(testDatabaseUrl: string): void {
 export async function resetDatabase(pool: pg.Pool): Promise<void> {
   await pool.query(`
     DROP TABLE IF EXISTS
+      channel_metadata_confirmations,
       channel_connections,
       data_sources,
       assets,

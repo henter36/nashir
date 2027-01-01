@@ -52,6 +52,7 @@ async function resetDatabase() {
   try {
     await pool.query(`
       DROP TABLE IF EXISTS
+      channel_metadata_confirmations,
       channel_connections,
       data_sources,
         assets,
@@ -102,12 +103,18 @@ async function guardedStatement(
 }
 
 async function removeConnectionMigration(pool: pg.Pool) {
-  await pool.query("DROP TABLE channel_connections, data_sources");
+  await pool.query(
+    "DROP TABLE channel_metadata_confirmations, channel_connections, data_sources"
+  );
   await pool.query("DROP DOMAIN connection_metadata_status");
-  await pool.query("DELETE FROM schema_migrations WHERE filename IN ($1,$2)", [
-    "20260612000005_connection_metadata.sql",
-    "20260612000006_connection_metadata_versions.sql"
-  ]);
+  await pool.query(
+    "DELETE FROM schema_migrations WHERE filename IN ($1,$2,$3)",
+    [
+      "20260612000005_connection_metadata.sql",
+      "20260612000006_connection_metadata_versions.sql",
+      "20260612000007_channel_metadata_confirmations.sql"
+    ]
+  );
 }
 
 async function removeAssetMigration(pool: pg.Pool) {
@@ -158,6 +165,7 @@ async function listPublicTables() {
         AND table_name IN (
           'assets',
           'channel_connections',
+          'channel_metadata_confirmations',
           'data_sources',
           'schema_migrations',
           'store_profiles',
@@ -211,6 +219,7 @@ describeDb("product persistence infrastructure migrations", () => {
       "assets",
       "audit_events",
       "channel_connections",
+      "channel_metadata_confirmations",
       "data_sources",
       "idempotency_records",
       "products",
