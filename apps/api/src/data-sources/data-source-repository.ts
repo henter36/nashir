@@ -1,0 +1,337 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { components } from "../../../../src/generated/creator-studio-openapi-types/index.js";
+import {
+  AuditRepository,
+  type PgQueryable,
+  type PgTransactionProvider
+} from "../audit/audit-repository.js";
+import { IdempotencyRepository } from "../idempotency/idempotency-repository.js";
+import type { JsonValue } from "../idempotency/idempotency-types.js";
+
+type Source = components["schemas"]["DataSource"];
+type Response = components["schemas"]["DataSourceResponse"];
+type ListResponse = components["schemas"]["DataSourceListResponse"];
+interface Row {
+  id: string;
+  workspace_id: string;
+  type: string;
+  provider: string;
+  display_name: string;
+  connection_status: Source["connectionStatus"];
+  last_sync_status: string | null;
+  created_at: Date;
+  updated_at: Date;
+  cursor_timestamp?: string;
+}
+function project(row: Row): Source {
+  return {
+    id: row.id,
+    workspaceId: row.workspace_id,
+    type: row.type,
+    provider: row.provider,
+    displayName: row.display_name,
+    connectionStatus: row.connection_status,
+    lastSyncStatus: row.last_sync_status,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString()
+  };
+}
+const text = z
+  .string()
+  .min(1)
+  .refine(
+    (value) =>
+      value.trim().length > 0 &&
+      !value.includes("\u0000") &&
+      Buffer.from(value, "utf8").toString("utf8") === value
+  );
+const createSchema = z
+  .object({
+    type: text,
+    provider: text,
+    displayName: text
+  })
+  .strict();
+const updateSchema = z.object({ displayName: text.optional() }).strict();
+const cursorSchema = z
+  .object({
+    timestamp: z
+      .string()
+      .datetime({ precision: 6 })
+      .refine(
+        (value) =>
+          !value.startsWith("0000") && Number.isFinite(Date.parse(value))
+      ),
+    id: text
+  })
+  .strict();
+const listSchema = z
+  .object({
+    limit: z.number().int().min(1).max(100).default(25),
+    cursor: z.string().min(1).max(2048).optional()
+  })
+  .strict();
+
+function parseCursor(input: string) {
+  try {
+    const decoded = Buffer.from(input, "base64url");
+    if (decoded.toString("base64url") !== input) return null;
+    return cursorSchema.parse(JSON.parse(decoded.toString("utf8")));
+  } catch {
+    return null;
+  }
+}
+
+interface Actor {
+  workspaceId: string;
+  actorId: string;
+  correlationId?: string;
+}
+type CreateParams = Actor & { idempotencyKey: string; body: unknown };
+type UpdateParams = Actor & { id: string; body: unknown };
+type RemoveParams = Actor & { id: string };
+type Result =
+  | { outcome: "ok"; response: Response }
+  | { outcome: "invalid_input" | "not_found" | "conflict" };
+
+function validActor(actor: Actor) {
+  return (
+    text.safeParse(actor.workspaceId).success &&
+    text.safeParse(actor.actorId).success
+  );
+}
+function auditState(row: Source) {
+  // Record lifecycle and identity, not user-provided free text.
+  return {
+    id: row.id,
+    connectionStatus: row.connectionStatus,
+    lastSyncStatus: row.lastSyncStatus
+  };
+}
+
+export class DataSourceRepository {
+  private readonly audit: AuditRepository;
+  constructor(private readonly db: PgQueryable & PgTransactionProvider) {
+    this.audit = new AuditRepository(db);
+  }
+
+  async get(workspaceId: string, id: string): Promise<Response | null> {
+    const result = await this.db.query<Row>(
+      "SELECT * FROM data_sources WHERE workspace_id=$1 AND id=$2",
+      [workspaceId, id]
+    );
+    return result.rows[0] ? { data: project(result.rows[0]) } : null;
+  }
+
+  async list(
+    workspaceId: string,
+    query: unknown
+  ): Promise<ListResponse | null> {
+    const parsed = listSchema.safeParse(query);
+    if (!parsed.success) return null;
+    const { limit, cursor } = parsed.data;
+    const point = cursor ? parseCursor(cursor) : null;
+    if (cursor && !point) return null;
+    // Preserve database microseconds in the cursor; JS Dates round to milliseconds.
+    const result = await this.db.query<Row>(
+      `SELECT *, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_timestamp
+       FROM data_sources WHERE workspace_id=$1
+       ${point ? "AND (updated_at,id) < ($3::timestamptz,$4)" : ""}
+       ORDER BY updated_at DESC, id DESC LIMIT $2`,
+      point
+        ? [workspaceId, limit + 1, point.timestamp, point.id]
+        : [workspaceId, limit + 1]
+    );
+    const rows = result.rows.slice(0, limit);
+    const hasMore = result.rows.length > limit;
+    const last = rows.at(-1);
+    const nextCursor =
+      hasMore && last
+        ? Buffer.from(
+            JSON.stringify({ timestamp: last.cursor_timestamp, id: last.id })
+          ).toString("base64url")
+        : null;
+    return {
+      data: rows.map(project),
+      meta: { count: rows.length, hasMore, nextCursor }
+    };
+  }
+
+  // Current membership and required permission are checked before any replay.
+  async create(params: CreateParams): Promise<Result> {
+    const input = createSchema.safeParse(params.body);
+    const key = params.idempotencyKey.trim();
+    if (
+      !input.success ||
+      !validActor(params) ||
+      key.length < 8 ||
+      key.length > 255 ||
+      !text.safeParse(key).success
+    )
+      return { outcome: "invalid_input" };
+    const scope = {
+      workspaceId: params.workspaceId,
+      actorId: params.actorId,
+      operationName: "data_source.create",
+      idempotencyKey: key
+    };
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify(input.data))
+      .digest("hex");
+    return this.audit.withTransaction(async (db) => {
+      const idempotency = new IdempotencyRepository(db);
+      const reserved = await idempotency.reserveIdempotencyRecord({
+        ...scope,
+        requestFingerprint: fingerprint
+      });
+      if (reserved.status === "existing") {
+        const record = reserved.record;
+        if (
+          record.requestFingerprint !== fingerprint ||
+          record.status !== "completed" ||
+          record.responseStatusCode !== 201 ||
+          !record.resourceId ||
+          !record.responseBody
+        )
+          return { outcome: "conflict" };
+        const original = record.responseBody as unknown as Response;
+        if (
+          original.data?.id !== record.resourceId ||
+          original.data.workspaceId !== params.workspaceId
+        )
+          throw new Error("Data source replay reference mismatch");
+        return { outcome: "ok", response: original };
+      }
+      const created = await db.query<Row>(
+        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name) VALUES ($1,$2,$3,$4,$5) RETURNING *",
+        [
+          randomUUID(),
+          params.workspaceId,
+          input.data.type,
+          input.data.provider,
+          input.data.displayName
+        ]
+      );
+      const data = project(created.rows[0]);
+      await this.recordAudit(
+        db,
+        params,
+        "created",
+        data.id,
+        null,
+        auditState(data)
+      );
+      const response = { data };
+      if (
+        !(await idempotency.markIdempotencyRecordCompleted({
+          ...scope,
+          responseStatusCode: 201,
+          resourceId: data.id,
+          responseBody: response as unknown as JsonValue
+        }))
+      )
+        throw new Error("Data source replay record was not completed");
+      return { outcome: "ok", response };
+    });
+  }
+
+  async update(params: UpdateParams): Promise<Result> {
+    const input = updateSchema.safeParse(params.body);
+    if (
+      !input.success ||
+      !validActor(params) ||
+      !text.safeParse(params.id).success
+    )
+      return { outcome: "invalid_input" };
+    return this.audit.withTransaction(async (db) => {
+      const selected = await db.query<Row>(
+        "SELECT * FROM data_sources WHERE workspace_id=$1 AND id=$2 FOR UPDATE",
+        [params.workspaceId, params.id]
+      );
+      const current = selected.rows[0];
+      if (!current) return { outcome: "not_found" };
+      // Empty PATCH is allowed by the contract; do not advance updated_at on a no-op.
+      const changed =
+        input.data.displayName !== undefined &&
+        input.data.displayName !== current.display_name;
+      const next = changed
+        ? (
+            await db.query<Row>(
+              "UPDATE data_sources SET display_name=$3 WHERE workspace_id=$1 AND id=$2 RETURNING *",
+              [params.workspaceId, params.id, input.data.displayName]
+            )
+          ).rows[0]
+        : current;
+      const data = project(next);
+      await this.recordAudit(
+        db,
+        params,
+        "updated",
+        data.id,
+        auditState(project(current)),
+        { ...auditState(data), updatedFields: changed ? ["displayName"] : [] }
+      );
+      return { outcome: "ok", response: { data } };
+    });
+  }
+
+  async remove(
+    params: RemoveParams
+  ): Promise<"removed" | "not_found" | "conflict"> {
+    try {
+      return await this.audit.withTransaction(async (db) => {
+        const deleted = await db.query<Row>(
+          "DELETE FROM data_sources WHERE workspace_id=$1 AND id=$2 RETURNING *",
+          [params.workspaceId, params.id]
+        );
+        if (!deleted.rows[0]) return "not_found";
+        await this.recordAudit(
+          db,
+          params,
+          "removed",
+          params.id,
+          auditState(project(deleted.rows[0])),
+          null
+        );
+        return "removed";
+      });
+    } catch (error) {
+      // FK RESTRICT is authoritative and atomic, including concurrent channel links.
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "23503" &&
+        "constraint" in error &&
+        error.constraint ===
+          "channel_connections_workspace_id_data_source_id_fkey"
+      )
+        return "conflict";
+      throw error;
+    }
+  }
+
+  private async recordAudit(
+    db: PgQueryable,
+    actor: Actor,
+    action: "created" | "updated" | "removed",
+    resourceId: string,
+    beforeState: JsonValue,
+    afterState: JsonValue
+  ) {
+    await this.audit.createAuditEvent(
+      {
+        workspaceId: actor.workspaceId,
+        actorId: actor.actorId,
+        action: "data_source.metadata_" + action,
+        resourceType: "data_source",
+        resourceId,
+        correlationId: actor.correlationId,
+        beforeState,
+        afterState
+      },
+      db
+    );
+  }
+}

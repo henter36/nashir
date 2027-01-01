@@ -1,6 +1,7 @@
 import pg from "pg";
 
 import { AssetMetadataRepository } from "./assets/asset-metadata-repository.js";
+import { DataSourceRepository } from "./data-sources/data-source-repository.js";
 import { AuditRepository } from "./audit/audit-repository.js";
 import type { BuildAppOptions } from "./app.js";
 import { IdempotencyRepository } from "./idempotency/idempotency-repository.js";
@@ -33,6 +34,7 @@ export interface LocalProductRuntimeDependencies {
       | "storeProfileRepository"
       | "storeStrategyRepository"
       | "assetMetadataRepository"
+      | "dataSourceRepository"
     >;
   close: () => Promise<void>;
 }
@@ -102,7 +104,8 @@ export function createLocalProductRuntimeDependencies(
         ? {
             storeProfileRepository: new StoreProfileRepository(pool),
             storeStrategyRepository: new StoreStrategicPlanRepository(pool),
-            assetMetadataRepository: new AssetMetadataRepository(pool)
+            assetMetadataRepository: new AssetMetadataRepository(pool),
+            dataSourceRepository: new DataSourceRepository(pool)
           }
         : {}),
       idempotencyRepository: new IdempotencyRepository(pool),
