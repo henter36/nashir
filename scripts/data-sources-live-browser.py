@@ -65,7 +65,7 @@ const url = new URL(process.env.TEST_DATABASE_URL);
 if (url.hostname !== '127.0.0.1' || !/^\/nashir_sources_ui_test_\d+$/.test(url.pathname)) throw Error('test DB required');
 const client = new pg.Client({connectionString:url.toString()});
 await client.connect();
-try { const result=await client.query("INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) SELECT 'fixture-channel',workspace_id,id,'declared','social','Fixture channel' FROM data_sources WHERE workspace_id='workspace-a' AND display_name='RENAMED-SOURCE'"); if(result.rowCount!==1) throw Error("expected one fixture source"); }
+try { const result=await client.query("INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name,version) SELECT 'fixture-channel',workspace_id,id,'declared','social','Fixture channel',1 FROM data_sources WHERE workspace_id='workspace-a' AND display_name='RENAMED-SOURCE'"); if(result.rowCount!==1) throw Error("expected one fixture source"); }
 finally { await client.end(); }
 """],cwd=Path(__file__).resolve().parents[1]/"apps/api",check=True)
 
@@ -80,8 +80,16 @@ const client = new pg.Client({connectionString:url.toString()});
 await client.connect();
 try {
   await client.query("BEGIN");
-  await client.query("DELETE FROM channel_connections WHERE workspace_id='workspace-a' AND id='fixture-channel'");
-  await client.query("DELETE FROM data_sources WHERE workspace_id IN ('workspace-a','workspace-b')");
+  const channel = await client.query("SELECT workspace_id,id,version FROM channel_connections WHERE workspace_id='workspace-a' AND id='fixture-channel' FOR UPDATE");
+  for(const row of channel.rows) {
+    await client.query("SELECT set_config('nashir.metadata_write_intent', jsonb_build_array('channel_connections'::text,'DELETE'::text,$1::text,$2::text,$3::integer)::text,true)",[row.workspace_id,row.id,row.version]);
+    await client.query("DELETE FROM channel_connections WHERE workspace_id=$1 AND id=$2 AND version=$3",[row.workspace_id,row.id,row.version]);
+  }
+  const sources = await client.query("SELECT workspace_id,id,version FROM data_sources WHERE workspace_id IN ('workspace-a','workspace-b') FOR UPDATE");
+  for(const row of sources.rows) {
+    await client.query("SELECT set_config('nashir.metadata_write_intent', jsonb_build_array('data_sources'::text,'DELETE'::text,$1::text,$2::text,$3::integer)::text,true)",[row.workspace_id,row.id,row.version]);
+    await client.query("DELETE FROM data_sources WHERE workspace_id=$1 AND id=$2 AND version=$3",[row.workspace_id,row.id,row.version]);
+  }
   await client.query("DELETE FROM idempotency_records WHERE workspace_id IN ('workspace-a','workspace-b') AND actor_id='source-browser-test' AND operation_name='data_source.create'");
   await client.query("DELETE FROM audit_events WHERE workspace_id IN ('workspace-a','workspace-b') AND actor_id='source-browser-test' AND resource_type='data_source'");
   await client.query("COMMIT");
