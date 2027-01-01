@@ -73,6 +73,8 @@ export function runMigrationsForTestDatabase(testDatabaseUrl: string): void {
 export async function resetDatabase(pool: pg.Pool): Promise<void> {
   await pool.query(`
     DROP TABLE IF EXISTS
+      channel_connections,
+      data_sources,
       assets,
       store_strategic_plans,
       store_profiles,
@@ -82,6 +84,7 @@ export async function resetDatabase(pool: pg.Pool): Promise<void> {
       schema_migrations
     CASCADE;
   `);
+  await pool.query("DROP DOMAIN IF EXISTS connection_metadata_status");
   await pool.query(
     "DROP FUNCTION IF EXISTS enforce_store_strategic_plan_version()"
   );
