@@ -133,12 +133,13 @@ export class DataSourceRepository {
     const { limit, cursor } = parsed.data;
     const point = cursor ? parseCursor(cursor) : null;
     if (cursor && !point) return null;
-    // Preserve database microseconds in the cursor; JS Dates round to milliseconds.
+    // Immutable creation order prevents a rename from moving an unseen row
+    // across the cursor. Keep original database microseconds.
     const result = await this.db.query<Row>(
-      `SELECT *, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_timestamp
+      `SELECT *, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_timestamp
        FROM data_sources WHERE workspace_id=$1
-       ${point ? "AND (updated_at,id) < ($3::timestamptz,$4)" : ""}
-       ORDER BY updated_at DESC, id DESC LIMIT $2`,
+       ${point ? "AND (created_at,id) < ($3::timestamptz,$4)" : ""}
+       ORDER BY created_at DESC, id DESC LIMIT $2`,
       point
         ? [workspaceId, limit + 1, point.timestamp, point.id]
         : [workspaceId, limit + 1]
@@ -183,7 +184,8 @@ export class DataSourceRepository {
       const idempotency = new IdempotencyRepository(db);
       const reserved = await idempotency.reserveIdempotencyRecord({
         ...scope,
-        requestFingerprint: fingerprint
+        requestFingerprint: fingerprint,
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString()
       });
       if (reserved.status === "existing") {
         const record = reserved.record;
@@ -244,6 +246,19 @@ export class DataSourceRepository {
       !text.safeParse(params.id).success
     )
       return { outcome: "invalid_input" };
+    // The existing trigger uses transaction-start now(). If another writer
+    // committed a later timestamp while this transaction waited, begin afresh.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await this.updateOnce(params, input.data.displayName);
+      if (result.outcome !== "retry") return result;
+    }
+    return { outcome: "conflict" };
+  }
+
+  private async updateOnce(
+    params: UpdateParams,
+    displayName: string | undefined
+  ): Promise<Result | { outcome: "retry" }> {
     return this.audit.withTransaction(async (db) => {
       const selected = await db.query<Row>(
         "SELECT * FROM data_sources WHERE workspace_id=$1 AND id=$2 FOR UPDATE",
@@ -253,16 +268,16 @@ export class DataSourceRepository {
       if (!current) return { outcome: "not_found" };
       // Empty PATCH is allowed by the contract; do not advance updated_at on a no-op.
       const changed =
-        input.data.displayName !== undefined &&
-        input.data.displayName !== current.display_name;
+        displayName !== undefined && displayName !== current.display_name;
       const next = changed
         ? (
             await db.query<Row>(
-              "UPDATE data_sources SET display_name=$3 WHERE workspace_id=$1 AND id=$2 RETURNING *",
-              [params.workspaceId, params.id, input.data.displayName]
+              "UPDATE data_sources SET display_name=$3 WHERE workspace_id=$1 AND id=$2 AND updated_at <= now() RETURNING *",
+              [params.workspaceId, params.id, displayName]
             )
           ).rows[0]
         : current;
+      if (!next) return { outcome: "retry" };
       const data = project(next);
       await this.recordAudit(
         db,

@@ -337,6 +337,96 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
     );
     expect(await counts()).toEqual({ sources: 1, audit: 2, replay: 1 });
   });
+  it("expires create keys on the existing 24-hour convention and permits a new operation after expiry", async () => {
+    const first = await create();
+    expect(first.status).toBe(201);
+    const lifetime = (
+      await pool.query(
+        "SELECT extract(epoch from (expires_at - created_at))::double precision AS seconds FROM idempotency_records"
+      )
+    ).rows[0].seconds;
+    expect(lifetime).toBeGreaterThan(86390);
+    expect(lifetime).toBeLessThan(86410);
+    await pool.query(
+      "UPDATE idempotency_records SET expires_at=now()-interval '1 second'"
+    );
+    const second = await create();
+    expect(second.status).toBe(201);
+    expect(second.body.data.id).not.toBe(first.body.data.id);
+    expect(await counts()).toEqual({ sources: 2, audit: 2, replay: 1 });
+  });
+  it("retries an older transaction without letting updatedAt regress or duplicating audit", async () => {
+    const id = (await create()).body.data.id;
+    let unblock!: () => void;
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    const begun = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let attempts = 0;
+    const delayed = new DataSourceRepository({
+      query: pool.query.bind(pool),
+      connect: async () => {
+        const client = await pool.connect();
+        attempts++;
+        if (attempts !== 1) return client;
+        return {
+          query: async <T extends pg.QueryResultRow>(
+            sql: string,
+            values?: unknown[]
+          ) => {
+            const result = await client.query<T>(sql, values);
+            if (sql === "BEGIN") {
+              started();
+              await waiting;
+            }
+            return result;
+          },
+          release: () => client.release()
+        };
+      }
+    });
+    const pending = delayed.update({
+      workspaceId: "workspace-a",
+      actorId: "source-actor",
+      id,
+      body: { displayName: "Older transaction" }
+    });
+    await begun;
+    let newer;
+    try {
+      newer = await patch(id, { displayName: "Later transaction" });
+      expect(newer.status).toBe(200);
+    } finally {
+      unblock();
+    }
+    const result = await pending;
+    expect(result.outcome).toBe("ok");
+    if (result.outcome !== "ok") throw new Error("Expected successful retry");
+    expect(attempts).toBe(2);
+    expect(result.response.data.displayName).toBe("Older transaction");
+    expect(Date.parse(result.response.data.updatedAt)).toBeGreaterThanOrEqual(
+      Date.parse(newer.body.data.updatedAt)
+    );
+    expect(await counts()).toEqual({ sources: 1, audit: 3, replay: 1 });
+  });
+  it("fails closed with conflict instead of backdating if row timestamp remains ahead", async () => {
+    await pool.query(
+      "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,updated_at) VALUES ('future','workspace-a','type','provider','Original',now()+interval '1 day')"
+    );
+    expectError(
+      await patch("future", { displayName: "New" }),
+      409,
+      "unknown.error"
+    );
+    expect(
+      (await request({ method: "GET", url: A + "/future" })).body.data
+        .displayName
+    ).toBe("Original");
+    expect(await counts()).toEqual({ sources: 1, audit: 0, replay: 0 });
+  });
   it("isolates actor and workspace replay keys and prevents cross-workspace resource access", async () => {
     const one = await create();
     const other = await create({
@@ -492,7 +582,7 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
       ["d", "workspace-b", "2026-12-01 00:00:00.000002+00"]
     ])
       await pool.query(
-        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,updated_at) VALUES ($1,$2,'type','provider','name',$3)",
+        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,created_at,updated_at) VALUES ($1,$2,'type','provider','name',$3,$3)",
         [id, workspace, stamp]
       );
     let url = A + "?limit=1";
@@ -507,6 +597,10 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
         hasMore: index < 2,
         nextCursor: index < 2 ? expect.any(String) : null
       });
+      if (index === 0)
+        expect(
+          (await patch("b", { displayName: "Renamed between pages" })).status
+        ).toBe(200);
       url =
         A +
         "?limit=1&cursor=" +
