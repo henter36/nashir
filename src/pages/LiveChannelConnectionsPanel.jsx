@@ -208,7 +208,7 @@ export default function LiveChannelConnectionsPanel({styles,onCreateNavigationBl
     const channel=detail.channel;
     if(!channel||formOpen||removePreview||!begin())return;
     try{
-      const updated=await api.update(channel.id,name,channel.version);
+      const updated=await api.update(channel.id,name,channel.version,channel.displayName);
       setDetail({status:"ready",channel:updated,error:""});setName(updated.displayName);setNotice("تم حفظ اسم القناة.");
     }catch(error){
       setNotice(channelUnknown(error)?uncertainText(error,"تعذر التحقق من تعديل القناة. تحقق من سجلها."):channelErrorText(error));

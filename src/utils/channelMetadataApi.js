@@ -111,7 +111,7 @@ export function makeChannelMetadataApi(config=getProductCatalogApiConfig(),fetch
   async function prepare(intent) {
     const payload=await request(root+"/confirmations",201,{method:"POST",body:JSON.stringify(intent)});
     const p=payload?.data;
-    if (!allowedKeys(p,[...previewFields,intent.action==="create"?"metadata":"channel"]) ||
+    if (!allowedKeys(payload,["data"]) || !allowedKeys(p,[...previewFields,intent.action==="create"?"metadata":"channel"]) ||
       p.workspaceId!==config.workspaceId || p.action!==intent.action || !uuid(p.confirmationId) || !date(p.expiresAt)) throw new ChannelMetadataError(0);
     if (intent.action==="create") {
       if (!validMetadata(p.metadata) || !metadataEqual(p.metadata,intent.metadata)) throw new ChannelMetadataError(0);
@@ -146,10 +146,13 @@ export function makeChannelMetadataApi(config=getProductCatalogApiConfig(),fetch
       if (!metadataEqual(record,body) || !channelRemovable(record) || record.version!==1) throw new ChannelMetadataError(0);
       return record;
     },
-    update: async (id,name,version) => {
-      if (!isText(name)) throw new ChannelMetadataError(422);
-      const record=channel(await request(detailPath(id),200,{method:"PATCH",headers:requireVersion(version),body:JSON.stringify({displayName:name.trim()})}),id);
-      if (record.displayName!==name.trim()) throw new ChannelMetadataError(0);
+    update: async (id,name,version,previousName) => {
+      if (!isText(name) || !isText(previousName)) throw new ChannelMetadataError(422);
+      const displayName=name.trim();
+      // A successful write is exactly one revision ahead; a no-op retains the revision.
+      const expectedVersion=version+Number(displayName!==previousName);
+      const record=channel(await request(detailPath(id),200,{method:"PATCH",headers:requireVersion(version),body:JSON.stringify({displayName})}),id);
+      if (record.displayName!==displayName || record.version!==expectedVersion) throw new ChannelMetadataError(0);
       return record;
     },
     remove: preview => {

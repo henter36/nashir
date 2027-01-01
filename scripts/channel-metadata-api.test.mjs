@@ -35,7 +35,7 @@ test("six exact operations, preview separate from final mutation, version and co
   assert.deepEqual(preview,createPreview);
   assert.deepEqual(await api.create(preview,"retry-key"),row);
   await api.create(preview,"retry-key");
-  const renamed=await api.update(row.id,"New",1);
+  const renamed=await api.update(row.id,"New",1,row.displayName);
   assert.equal(renamed.version,2);
   const deletion=await api.prepareRemove(row.id);
   await api.remove(deletion);
@@ -50,7 +50,7 @@ test("six exact operations, preview separate from final mutation, version and co
   assert.equal(calls[7].headers["X-Channel-Confirmation-Id"],confirmationId);
   assert.equal(calls[7].body,undefined);
   assert.ok(calls.every(c=>c.headers.Authorization==="Bearer token"&&!Object.keys(c.headers).some(key=>key.toLowerCase().includes("role"))));
-  await assert.rejects(api.update(row.id,"No",undefined),{status:422});
+  await assert.rejects(api.update(row.id,"No",undefined,row.displayName),{status:422});
   assert.throws(()=>api.remove({...removePreview,channel:{...row,version:0}}),{status:422});
 });
 test("reject mismatched, malformed, foreign and credential-bearing response envelopes",async()=>{
@@ -95,4 +95,18 @@ test("creation keys use cryptographic uniqueness, with no time-based fallback",(
   const makeCrypto=byte=>({getRandomValues:values=>values.fill(byte)});
   assert.notEqual(newChannelKey(makeCrypto(1)),newChannelKey(makeCrypto(2)));
   assert.throws(()=>newChannelKey({}),{status:0});
+});
+
+test("confirmation envelopes reject unexpected top-level properties",async()=>{
+  const api=makeChannelMetadataApi(config,async()=>response({data:createPreview,unexpected:"not in contract"},201));
+  await assert.rejects(api.prepareCreate(meta),{status:0});
+});
+test("rename acknowledgement must match the expected revision, including a true no-op",async()=>{
+  const readback=(version,name)=>makeChannelMetadataApi(config,async()=>response({data:{...row,version,displayName:name}}));
+  assert.equal((await readback(3,"New").update(row.id,"New",2,"Name")).version,3);
+  assert.equal((await readback(2,"Name").update(row.id," Name ",2,"Name")).version,2);
+  for(const version of [1,2,4]){
+    await assert.rejects(readback(version,"New").update(row.id,"New",2,"Name"),{status:0});
+  }
+  await assert.rejects(readback(3,"Name").update(row.id,"Name",2,"Name"),{status:0});
 });
