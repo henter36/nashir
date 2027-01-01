@@ -1,6 +1,6 @@
-import { getProductCatalogApiConfig, createIdempotencyKey } from "./productCatalogApi.js";
+import { getProductCatalogApiConfig } from "./productCatalogApi.js";
 
-const statuses = ["not_connected", "connected", "error", "expired"];
+const statuses = new Set(["not_connected", "connected", "error", "expired"]);
 const messages = {
   400: "تعذر قبول الطلب. راجع البيانات.",
   401: "يلزم تسجيل الدخول للوصول إلى المصادر.",
@@ -30,13 +30,13 @@ export function sourceUpdateBody(displayName) {
   if (typeof displayName !== "string" || !displayName.trim()) throw new DataSourceApiError(422);
   return { displayName: displayName.trim() };
 }
-export const newSourceKey = createIdempotencyKey;
+export {createIdempotencyKey as newSourceKey} from "./productCatalogApi.js";
 
 function validSource(source, workspaceId, id) {
   return source && typeof source === "object" &&
     source.workspaceId === workspaceId && (!id || source.id === id) &&
     ["id", "displayName", "type", "provider"].every(field => typeof source[field] === "string" && source[field].trim()) &&
-    statuses.includes(source.connectionStatus) &&
+    statuses.has(source.connectionStatus) &&
     (source.lastSyncStatus === null || typeof source.lastSyncStatus === "string") &&
     ["createdAt", "updatedAt"].every(field => typeof source[field] === "string" && Number.isFinite(Date.parse(source[field])));
 }

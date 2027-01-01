@@ -10,7 +10,7 @@ const uncertainResult = error => !error.status || error.status >= 500 || error.s
 const date = value => new Date(value).toLocaleString("ar-SA");
 
 function SourceStatus({source}) {
-  const tone = source.connectionStatus === "connected" ? "green" : source.connectionStatus === "error" ? "red" : "slate";
+  const tone = {connected:"green",error:"red"}[source.connectionStatus] ?? "slate";
   return <span className={"status " + tone}>{statusLabels[source.connectionStatus]}</span>;
 }
 function Info({label,value}) {
@@ -33,7 +33,7 @@ function CreateForm({draft, setDraft, save, busy, uncertain, close}) {
   </form>;
 }
 function SourceDetails({detail, busy, name, setName, rename, remove, confirmDelete, setConfirmDelete}) {
-  if (detail.status === "loading") return <p role="status">جاري تحميل تفاصيل المصدر...</p>;
+  if (detail.status === "loading") return <output>جاري تحميل تفاصيل المصدر...</output>;
   if (detail.status === "failed") return <p role="alert">{detail.error}</p>;
   const source = detail.source;
   if (!source) return <p className="empty">اختر مصدرًا لعرض تفاصيله.</p>;
@@ -48,13 +48,13 @@ function SourceDetails({detail, busy, name, setName, rename, remove, confirmDele
     </form>
     <div className="action-row">
       {!confirmDelete ? <button className="danger-soft" type="button" disabled={busy} onClick={()=>setConfirmDelete(true)}><Trash2 size={16}/> حذف المصدر</button> :
-        <div className="warnings-box" role="group" aria-label="تأكيد حذف المصدر">
+        <fieldset className="warnings-box"><legend>تأكيد حذف المصدر</legend>
           <p>سيُحذف «{source.displayName}» نهائيًا إذا لم يكن مرتبطًا بقناة. لا يمكن التراجع.</p>
           <div className="action-row">
             <button className="danger-button" disabled={busy} type="button" onClick={remove}>تأكيد الحذف النهائي</button>
             <button className="secondary-button" disabled={busy} type="button" onClick={()=>setConfirmDelete(false)}>إلغاء الحذف</button>
           </div>
-        </div>}
+        </fieldset>}
     </div>
   </>;
 }
@@ -190,7 +190,7 @@ export default function LiveDataSourcesHub({styles}) {
       </div>
     </section>
     <section className="governance-strip"><ShieldCheck size={20}/><div><strong>سجلات فعلية — دون تفعيل تكامل</strong><span>حالة الاتصال والمزامنة من الخادم فقط. لا يتم فحص المتاجر أو إنشاء نتائج تحليل هنا.</span></div></section>
-    {notice && <section className="panel" role="status">{notice}</section>}
+    {notice && <output className="panel live-source-notice">{notice}</output>}
     {formOpen && <CreateForm draft={draft} setDraft={setDraft} busy={busy} uncertain={uncertain} save={save} close={()=>{setFormOpen(false);setDraft(blank);intent.current=null;}}/>}
     <section className="tools-row">
       <label className="search-box"><span>البحث في المصادر</span><input value={query} onChange={event=>setQuery(event.target.value)} placeholder="الاسم أو النوع أو المزود" /></label>
@@ -199,7 +199,7 @@ export default function LiveDataSourcesHub({styles}) {
     <div className="main-layout">
       <section className="panel">
         <h2><Database size={20}/> قائمة المصادر</h2>
-        {list.status==="loading" && <p role="status">جاري تحميل المصادر...</p>}
+        {list.status==="loading" && <output>جاري تحميل المصادر...</output>}
         {list.status==="failed" && <p role="alert">لم يتم التحقق من المصادر. {list.error}</p>}
         {list.status==="ready" && !rows.length && <p className="empty">{list.rows.length ? "لا توجد نتائج مطابقة." : "لا توجد مصادر مسجلة."}</p>}
         <div className="source-list">{rows.map(row=><button type="button" className={"live-source-row "+(detail.source?.id===row.id?"selected":"")} key={row.id} disabled={blocked} onClick={()=>select(row.id)}><div className="source-main"><strong>{row.displayName}</strong><span>{row.type} · {row.provider}</span></div><SourceStatus source={row}/></button>)}</div>

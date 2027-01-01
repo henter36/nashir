@@ -42,7 +42,7 @@ const SecretsAndKeysPage = lazy(() => import("./pages/SecretsAndKeysPage.jsx"));
 const ModelRoutingPage = lazy(() => import("./pages/ModelRoutingPage.jsx"));
 const ProductCatalogPage = lazy(() => import("./pages/ProductCatalogPage.jsx"));
 const ProductIntelligencePage = lazy(() => import("./pages/ProductIntelligencePage.jsx"));
-const DataSourcesHubPage = lazy(() => import("./pages/DataSourcesHubPage.jsx"));
+const DataSourcesHubPage = lazy(() => import("./pages/DataSourcesHubEntry.jsx"));
 const PromptGovernancePage = lazy(() => import("./pages/PromptGovernancePage.jsx"));
 const WorkflowRunsPage = lazy(() => import("./pages/WorkflowRunsPage.jsx"));
 const CostMonitorPage = lazy(() => import("./pages/CostMonitorPage.jsx"));

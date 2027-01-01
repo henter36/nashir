@@ -48,7 +48,8 @@ function assetMethodStatus(url, method) {
 
 function sourceMethodStatus(url, method) {
   const detail = url.split('?')[0].split('/').length === 5
-  return (detail ? ['GET', 'PATCH', 'DELETE'] : ['GET', 'POST']).includes(method) ? null : 405
+  const methods = detail ? ['GET', 'PATCH', 'DELETE'] : ['GET', 'POST']
+  return methods.includes(method) ? null : 405
 }
 
 function reject(res, status) {

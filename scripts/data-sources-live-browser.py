@@ -4,9 +4,10 @@ Run only after starting explicitly authorized loopback test services.
 import json
 import os
 import subprocess
+import re
+from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
 from playwright.sync_api import sync_playwright, expect
 
 if os.environ.get("NASHIR_SOURCE_BROWSER_TEST") != "1":
@@ -23,6 +24,8 @@ MOCK = "MOCK-SOURCE-HIDDEN"
 FOREIGN = "FOREIGN-SOURCE"
 RELOAD = "إعادة تحميل المصادر"
 ROW = ".live-source-row"
+EDIT_NAME = "اسم المصدر المعدل"
+DELETE_BUTTON = "حذف المصدر"
 
 def request(path, method="GET", body=None, key=None):
     headers = dict(AUTH)
@@ -32,13 +35,25 @@ def request(path, method="GET", body=None, key=None):
         headers["Content-Type"] = "application/json"
     if key:
         headers["Idempotency-Key"] = key
-    with urlopen(Request(ORIGIN+path, data=data, headers=headers, method=method),timeout=10) as result:
-        return None if result.status == 204 else json.load(result)
+    # Fixed loopback target and explicit API path/method allowlist; never
+    # construct an arbitrary URL from server-returned content.
+    if not re.fullmatch(r"/workspaces/workspace-[ab]/data-sources(?:/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?", path):
+        raise ValueError("Unexpected local test API path")
+    if method not in ("GET", "POST"):
+        raise ValueError("Unexpected local test API method")
+    connection = HTTPConnection("127.0.0.1", 5173, timeout=10)
+    try:
+        connection.request(method, path, body=data, headers=headers)
+        with connection.getresponse() as result:
+            assert result.status in (200, 201), result.status
+            return json.load(result)
+    finally:
+        connection.close()
 
 def seed_source(path,name,key):
     return request(path,"POST",{"displayName":name,"provider":"Declared","type":"Store"},key)["data"]
 
-def link_fixture(source_id):
+def link_fixture():
     # A deliberate database fixture uses only the isolated test database and a
     # same-workspace metadata link. No ChannelConnection API or provider.
     subprocess.run(["node","--input-type=module","-e", """
@@ -47,9 +62,9 @@ const url = new URL(process.env.TEST_DATABASE_URL);
 if (url.hostname !== '127.0.0.1' || !url.pathname.startsWith('/nashir_sources_ui_test')) throw Error('test DB required');
 const client = new pg.Client({connectionString:url.toString()});
 await client.connect();
-try { await client.query("INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) VALUES ('fixture-channel','workspace-a',$1,'declared','social','Fixture channel')",[process.argv[1]]); }
+try { const result=await client.query("INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) SELECT 'fixture-channel',workspace_id,id,'declared','social','Fixture channel' FROM data_sources WHERE workspace_id='workspace-a' AND display_name='RENAMED-SOURCE'"); if(result.rowCount!==1) throw Error("expected one fixture source"); }
 finally { await client.end(); }
-""",source_id],cwd=Path(__file__).resolve().parents[1]/"apps/api",check=True)
+"""],cwd=Path(__file__).resolve().parents[1]/"apps/api",check=True)
 
 assert request(A)["meta"]["count"] == 0
 seed_source(B,FOREIGN,"source-foreign-001")
@@ -110,21 +125,21 @@ with sync_playwright() as p:
     page.reload()
     nav()
     page.locator(ROW).filter(has_text=NAME).click()
-    expect(page.get_by_label("اسم المصدر المعدل")).to_have_value(NAME)
+    expect(page.get_by_label(EDIT_NAME)).to_have_value(NAME)
     assert any(c[0]=="GET" and c[1].endswith(A+"/"+original["id"]) for c in calls)
-    page.get_by_label("اسم المصدر المعدل").fill("RENAMED-SOURCE")
+    page.get_by_label(EDIT_NAME).fill("RENAMED-SOURCE")
     page.get_by_role("button",name="حفظ التعديل").click()
     expect(page.get_by_text("تم حفظ اسم المصدر.",exact=True)).to_be_visible()
     expect(page.locator(ROW).filter(has_text="RENAMED-SOURCE")).to_be_visible()
     assert request(A+"/"+original["id"])["data"]["displayName"]=="RENAMED-SOURCE"
     assert all(set(json.loads(c[3]))=={"displayName"} for c in calls if c[0]=="PATCH")
     print("PASS persisted across reload, real detail and PATCH only displayName")
-    link_fixture(original["id"])
-    page.get_by_role("button",name="حذف المصدر",exact=True).click()
+    link_fixture()
+    page.get_by_role("button",name=DELETE_BUTTON,exact=True).click()
     expect(page.get_by_text("لا يمكن التراجع.",exact=False)).to_be_visible()
     page.get_by_role("button",name="إلغاء الحذف").click()
     assert not any(c[0]=="DELETE" for c in calls)
-    page.get_by_role("button",name="حذف المصدر",exact=True).click()
+    page.get_by_role("button",name=DELETE_BUTTON,exact=True).click()
     page.get_by_role("button",name="تأكيد الحذف النهائي").click()
     expect(page.get_by_text("تعارضت العملية أو أن المصدر مرتبط بقناة.",exact=False)).to_be_visible()
     expect(page.locator(ROW).filter(has_text="RENAMED-SOURCE")).to_be_visible()
@@ -132,7 +147,7 @@ with sync_playwright() as p:
     unlinked=seed_source(A,"UNLINKED-SOURCE","source-unlinked-001")
     page.get_by_role("button",name=RELOAD).click()
     page.locator(ROW).filter(has_text="UNLINKED-SOURCE").click()
-    page.get_by_role("button",name="حذف المصدر",exact=True).click()
+    page.get_by_role("button",name=DELETE_BUTTON,exact=True).click()
     page.get_by_role("button",name="تأكيد الحذف النهائي").click()
     expect(page.get_by_text("تم حذف المصدر.",exact=True)).to_be_visible()
     expect(page.locator(ROW).filter(has_text="UNLINKED-SOURCE")).to_have_count(0)
@@ -157,7 +172,7 @@ with sync_playwright() as p:
     expect(page.locator(ROW)).to_have_count(52)
     page.locator(ROW).filter(has_text="RENAMED-SOURCE").click()
     flags["deny_write"]=True
-    page.get_by_label("اسم المصدر المعدل").fill("FORGED")
+    page.get_by_label(EDIT_NAME).fill("FORGED")
     page.get_by_role("button",name="حفظ التعديل").click()
     expect(page.get_by_text("لا تملك الصلاحية المطلوبة للمصادر.",exact=True)).to_be_visible()
     assert request(A+"/"+original["id"])["data"]["displayName"]=="RENAMED-SOURCE"
