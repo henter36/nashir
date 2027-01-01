@@ -2722,8 +2722,8 @@ export interface components {
             displayName: string;
             /** @description Server-owned verified connection state. New records start not_connected; declared metadata is not connection evidence. */
             readonly connectionStatus: components["schemas"]["DataSourceStatus"];
-            /** @description Server-owned verified synchronization evidence; null or absent means no recorded evidence, never a successful sync. */
-            readonly lastSyncStatus?: string | null;
+            /** @description Server-owned verified synchronization evidence; null means no recorded evidence, never a successful sync. */
+            readonly lastSyncStatus: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
@@ -2758,8 +2758,8 @@ export interface components {
             displayName: string;
             /** @description Server-owned verified connection state. New records start not_connected; declared metadata is not connection evidence. */
             readonly connectionStatus: components["schemas"]["ChannelConnectionStatus"];
-            /** @description Server-owned verified capability evidence; null or absent means unknown, never publishing or other operational authority. */
-            readonly capabilitySummary?: string | null;
+            /** @description Server-owned verified capability evidence; null means unknown, never publishing or other operational authority. */
+            readonly capabilitySummary: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */

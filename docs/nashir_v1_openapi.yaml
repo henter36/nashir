@@ -8360,6 +8360,7 @@ components:
         - provider
         - displayName
         - connectionStatus
+        - lastSyncStatus
         - createdAt
         - updatedAt
       properties:
@@ -8382,7 +8383,7 @@ components:
             - string
             - "null"
           readOnly: true
-          description: Server-owned verified synchronization evidence; null or absent means no recorded evidence, never a successful sync.
+          description: Server-owned verified synchronization evidence; null means no recorded evidence, never a successful sync.
         createdAt:
           type: string
           format: date-time
@@ -8450,6 +8451,7 @@ components:
         - channelType
         - displayName
         - connectionStatus
+        - capabilitySummary
         - createdAt
         - updatedAt
       properties:
@@ -8477,7 +8479,7 @@ components:
             - string
             - "null"
           readOnly: true
-          description: Server-owned verified capability evidence; null or absent means unknown, never publishing or other operational authority.
+          description: Server-owned verified capability evidence; null means unknown, never publishing or other operational authority.
         createdAt:
           type: string
           format: date-time

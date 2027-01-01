@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 type Schema = {
   properties: Record<string, { readOnly?: boolean }>;
   additionalProperties?: boolean;
+  required?: string[];
 };
 
 const require = createRequire(import.meta.url);
@@ -99,6 +100,11 @@ describe("connection metadata request contract", () => {
     expect(
       Object.keys(schemas.ChannelConnectionUpdateRequest.properties)
     ).toEqual(["displayName"]);
+  });
+
+  it("requires explicit nullable connection evidence in responses", () => {
+    expect(schemas.DataSource.required).toContain("lastSyncStatus");
+    expect(schemas.ChannelConnection.required).toContain("capabilitySummary");
   });
 
   it("marks verified response metadata as read-only", () => {
