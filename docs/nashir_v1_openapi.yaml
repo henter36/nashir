@@ -2703,7 +2703,7 @@ paths:
       tags:
         - DataSources
       summary: Create data source.
-      description: Creates a DataSource record for the workspace. Requires nashir.data_sources.manage permission. No credentials are stored on this entity. Emits audit event.
+      description: Creates metadata only for the workspace with server-initialized connectionStatus not_connected and lastSyncStatus null. Requires nashir.data_sources.manage permission. Provider metadata does not establish a verified connection. No credentials or external calls. Emits audit event.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/IdempotencyKeyHeader"
@@ -2787,7 +2787,7 @@ paths:
       tags:
         - DataSources
       summary: Update data source.
-      description: Updates a DataSource record. Requires nashir.data_sources.manage permission. Emits audit event.
+      description: Updates displayName metadata only. Requires nashir.data_sources.manage permission. Connection and synchronization state remain server-owned and cannot be submitted by the caller. Emits audit event.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/DataSourceIdPath"
@@ -2906,7 +2906,7 @@ paths:
       tags:
         - ChannelConnections
       summary: Create channel connection.
-      description: Creates a ChannelConnection record. Requires nashir.channel_connections.manage permission (admin or owner). Raw credentials must not be supplied; use IntegrationCredentials for credential references. Emits audit event.
+      description: Creates metadata only with server-initialized connectionStatus not_connected and capabilitySummary null. Requires nashir.channel_connections.manage permission (admin or owner); existing human-review requirement remains. An optional DataSource reference must be in the same workspace and does not establish a connection or grant capabilities. No raw credentials or external calls. Emits audit event.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/IdempotencyKeyHeader"
@@ -2990,7 +2990,7 @@ paths:
       tags:
         - ChannelConnections
       summary: Update channel connection.
-      description: Updates a ChannelConnection record. Requires nashir.channel_connections.manage permission (admin or owner). Emits audit event.
+      description: Updates displayName metadata only. Requires nashir.channel_connections.manage permission (admin or owner). Connection state and capability evidence remain server-owned and cannot be submitted by the caller. Emits audit event.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/ChannelConnectionIdPath"
@@ -8360,6 +8360,7 @@ components:
         - provider
         - displayName
         - connectionStatus
+        - lastSyncStatus
         - createdAt
         - updatedAt
       properties:
@@ -8375,10 +8376,14 @@ components:
           type: string
         connectionStatus:
           $ref: "#/components/schemas/DataSourceStatus"
+          readOnly: true
+          description: Server-owned verified connection state. New records start not_connected; declared metadata is not connection evidence.
         lastSyncStatus:
           type:
             - string
             - "null"
+          readOnly: true
+          description: Server-owned verified synchronization evidence; null means no recorded evidence, never a successful sync.
         createdAt:
           type: string
           format: date-time
@@ -8387,6 +8392,8 @@ components:
           format: date-time
     DataSourceCreateRequest:
       type: object
+      additionalProperties: false
+      description: Declared metadata only; no caller-supplied verified state or credentials.
       required:
         - type
         - provider
@@ -8403,12 +8410,12 @@ components:
           minLength: 1
     DataSourceUpdateRequest:
       type: object
+      additionalProperties: false
+      description: Display metadata only; verified connection and sync state are not writable.
       properties:
         displayName:
           type: string
           minLength: 1
-        connectionStatus:
-          $ref: "#/components/schemas/DataSourceStatus"
     DataSourceResponse:
       type: object
       required:
@@ -8444,6 +8451,7 @@ components:
         - channelType
         - displayName
         - connectionStatus
+        - capabilitySummary
         - createdAt
         - updatedAt
       properties:
@@ -8455,7 +8463,7 @@ components:
           type:
             - string
             - "null"
-          description: Optional reference to a DataSource. No raw credentials on this entity.
+          description: Optional same-workspace DataSource reference. It does not establish a verified connection or confer capabilities. No raw credentials on this entity.
         provider:
           type: string
         channelType:
@@ -8464,10 +8472,14 @@ components:
           type: string
         connectionStatus:
           $ref: "#/components/schemas/ChannelConnectionStatus"
+          readOnly: true
+          description: Server-owned verified connection state. New records start not_connected; declared metadata is not connection evidence.
         capabilitySummary:
           type:
             - string
             - "null"
+          readOnly: true
+          description: Server-owned verified capability evidence; null means unknown, never publishing or other operational authority.
         createdAt:
           type: string
           format: date-time
@@ -8476,6 +8488,8 @@ components:
           format: date-time
     ChannelConnectionCreateRequest:
       type: object
+      additionalProperties: false
+      description: Declared metadata only; no caller-supplied verified state, capabilities or credentials.
       required:
         - provider
         - channelType
@@ -8485,6 +8499,7 @@ components:
           type:
             - string
             - "null"
+          description: Optional same-workspace reference to an existing DataSource; no inherited connection or capability authority.
         provider:
           type: string
           minLength: 1
@@ -8496,16 +8511,12 @@ components:
           minLength: 1
     ChannelConnectionUpdateRequest:
       type: object
+      additionalProperties: false
+      description: Display metadata only; verified connection and capability state are not writable.
       properties:
         displayName:
           type: string
           minLength: 1
-        connectionStatus:
-          $ref: "#/components/schemas/ChannelConnectionStatus"
-        capabilitySummary:
-          type:
-            - string
-            - "null"
     ChannelConnectionResponse:
       type: object
       required:

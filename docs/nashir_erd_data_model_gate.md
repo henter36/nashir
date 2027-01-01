@@ -319,20 +319,22 @@ Workspace
 - `type` — operational
 - `provider` — operational
 - `displayName` — display
-- `connectionStatus` — status
-- `lastSyncStatus` — operational metadata
+- `connectionStatus` — server-owned verified status; new metadata records start `not_connected`
+- `lastSyncStatus` — server-owned synchronization evidence; initially null (unknown/no evidence)
 - `createdAt`, `updatedAt` — audit
 
 ### ChannelConnection
 - `id` — identity
 - `workspaceId` — ownership/scope
-- `dataSourceId` — relationship (optional)
+- `dataSourceId` — optional same-workspace relationship; never inherits connection/capability authority
 - `provider` — operational
 - `channelType` — operational
 - `displayName` — display
-- `connectionStatus` — status
-- `capabilitySummary` — operational metadata
+- `connectionStatus` — server-owned verified status; new metadata records start `not_connected`
+- `capabilitySummary` — server-owned verified capability evidence; initially null (unknown/no authority)
 - `createdAt`, `updatedAt` — audit
+
+**Owner-approved clarification (2027-01-01, #259):** Create and update requests are metadata-only. Reject any client-supplied connection, synchronization, capability, credential or other undeclared fields; updates retain the existing displayName-only metadata surface. A declared provider, URL, preference, linked DataSource or simulated result never verifies connectivity or authorizes publishing. The existing four status values, workspace scope, permissions and human-review/audit safeguards remain intact. This is a logical contract boundary, not authority to implement connectors, persist raw credentials, change roles or deploy. Server transitions beyond the initial unconnected state require separately authorized verified integration evidence.
 
 ### Asset
 - `id` — identity
