@@ -1,6 +1,7 @@
 import pg from "pg";
 
 import { AssetMetadataRepository } from "./assets/asset-metadata-repository.js";
+import { ChannelMetadataRepository } from "./channel-connections/channel-metadata-repository.js";
 import { DataSourceRepository } from "./data-sources/data-source-repository.js";
 import { AuditRepository } from "./audit/audit-repository.js";
 import type { BuildAppOptions } from "./app.js";
@@ -35,6 +36,7 @@ export interface LocalProductRuntimeDependencies {
       | "storeStrategyRepository"
       | "assetMetadataRepository"
       | "dataSourceRepository"
+      | "channelMetadataRepository"
     >;
   close: () => Promise<void>;
 }
@@ -88,11 +90,18 @@ export function createLocalProductRuntimeDependencies(
     );
   }
 
-  const pool = new Pool({ connectionString: databaseUrl });
-  pool.on("error", (err) => {
+  // Local runtime only: bound queue/connection acquisition and both server
+  // execution and client response waits. The server deadline fires first.
+  const pool = new Pool({
+    connectionString: databaseUrl,
+    connectionTimeoutMillis: 2000,
+    statement_timeout: 5000,
+    query_timeout: 7000,
+    idle_in_transaction_session_timeout: 10000
+  });
+  pool.on("error", () => {
     console.error(
-      "Unexpected error on idle local Product runtime database client",
-      err
+      "Unexpected error on idle local Product runtime database client"
     );
   });
 
@@ -105,7 +114,8 @@ export function createLocalProductRuntimeDependencies(
             storeProfileRepository: new StoreProfileRepository(pool),
             storeStrategyRepository: new StoreStrategicPlanRepository(pool),
             assetMetadataRepository: new AssetMetadataRepository(pool),
-            dataSourceRepository: new DataSourceRepository(pool)
+            dataSourceRepository: new DataSourceRepository(pool),
+            channelMetadataRepository: new ChannelMetadataRepository(pool)
           }
         : {}),
       idempotencyRepository: new IdempotencyRepository(pool),

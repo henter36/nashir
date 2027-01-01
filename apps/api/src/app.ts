@@ -9,6 +9,8 @@ import Fastify, {
 
 import type { AssetMetadataRepository } from "./assets/asset-metadata-repository.js";
 import { assetMetadataPlugin } from "./assets/asset-metadata-route.js";
+import type { ChannelMetadataRepository } from "./channel-connections/channel-metadata-repository.js";
+import { channelMetadataPlugin } from "./channel-connections/channel-metadata-route.js";
 import type { DataSourceRepository } from "./data-sources/data-source-repository.js";
 import { dataSourcePlugin } from "./data-sources/data-source-route.js";
 import type { AuditRepository } from "./audit/audit-repository.js";
@@ -44,6 +46,7 @@ declare module "fastify" {
     strategyRequestId?: boolean;
     assetRequestId?: boolean;
     dataSourceRequestId?: boolean;
+    channelMetadataRequestId?: boolean;
   }
   interface FastifyRequest {
     requestContext?: RequestContext;
@@ -259,6 +262,7 @@ export interface BuildAppOptions extends FastifyServerOptions {
   storeStrategyRepository?: StoreStrategicPlanRepository;
   assetMetadataRepository?: AssetMetadataRepository;
   dataSourceRepository?: DataSourceRepository;
+  channelMetadataRepository?: ChannelMetadataRepository;
   idempotencyRepository?: IdempotencyRepository;
   auditRepository?: AuditRepository;
   // Set only by the bootstrap layer when NASHIR_ENABLE_LOCAL_E2E_AUTH is
@@ -281,6 +285,7 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     storeStrategyRepository,
     assetMetadataRepository,
     dataSourceRepository,
+    channelMetadataRepository,
     idempotencyRepository,
     auditRepository,
     localE2eAuthGuardHook,
@@ -369,6 +374,18 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
     );
   }
 
+  if (
+    channelMetadataRepository &&
+    (!localE2eAuthGuardHook ||
+      !workspaceContextGuardHook ||
+      authConfig ||
+      process.env.NODE_ENV?.trim().toLowerCase() === "production")
+  ) {
+    throw new Error(
+      "Channel metadata routes require explicit local E2E auth and workspace membership."
+    );
+  }
+
   // Request-context plumbing runs at onRequest -- the earliest hook, before
   // body parsing -- so unauthorized or malformed requests are rejected
   // without the cost or risk of parsing their payload. /health is identified
@@ -390,7 +407,8 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
       request.headers,
       request.routeOptions.config?.strategyRequestId === true ||
         request.routeOptions.config?.assetRequestId === true ||
-        request.routeOptions.config?.dataSourceRequestId === true
+        request.routeOptions.config?.dataSourceRequestId === true ||
+        request.routeOptions.config?.channelMetadataRequestId === true
     );
     request.correlationId = correlationId;
 
@@ -535,6 +553,17 @@ export function buildApp(opts: BuildAppOptions = {}): FastifyInstance {
   ) {
     app.register(dataSourcePlugin, {
       dataSourceRepository,
+      workspaceContextGuardHook
+    });
+  }
+
+  if (
+    channelMetadataRepository &&
+    workspaceContextGuardHook &&
+    localE2eAuthGuardHook
+  ) {
+    app.register(channelMetadataPlugin, {
+      channelMetadataRepository,
       workspaceContextGuardHook
     });
   }
