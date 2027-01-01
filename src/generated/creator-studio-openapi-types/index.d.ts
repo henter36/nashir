@@ -935,13 +935,37 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Discover own retained channel metadata confirmation evidence.
+         * @description Read-only discovery after a lost response or browser session. Requires current authoritative owner/admin role and nashir.channel_connections.manage; scope every query to both the authenticated actor and route workspace, never a client-supplied actor or role. A role change between owner and admin does not invalidate historical evidence; it does not authorize replay or bypass the original write guards. Return only existing retained confirmation evidence, ordered by immutable issuedAt then confirmationId descending, with bounded cursor pagination (limit 1..100, default 25). Reject malformed or duplicate limit/cursor values, unknown query keys and request bodies; all responses must be non-cacheable. A visible atomically consumed confirmation is committed historical evidence; an unconsumed confirmation is unresolved regardless of the clock in this discovery list. Discovery is not a consistent receipt verification, grants no write authority and never establishes non-commit from absence, pagination, expiry or a failed fetch. Use the exact confirmation verification operation for authoritative outcome; do not expose original raw metadata, fingerprints, idempotency keys, role snapshots, actor identifiers, audit bodies, credentials or provider state. No database mutation, confirmation issuance, external call, audit mutation or retention change occurs. A committed create may later be renamed or removed; a committed remove does not imply provider revocation.
+         */
+        get: operations["listOwnChannelMetadataConfirmations"];
         put?: never;
         /**
          * Prepare an exact channel metadata confirmation.
          * @description Issues a pending single-use confirmation with a maximum ten-minute lifetime, bound server-side to the authenticated actor, authoritative current owner/admin role, workspace, operation and exact canonical intent. Create preview binds the declared metadata (omitted dataSourceId normalized to null) and verifies any linked source in the same workspace. Remove preview binds the existing same-workspace unconnected channel with null capability evidence and its exact server-side row state including resource version. No channel mutation, approval, connection, credential, provider call or capability grant occurs on preparation. The UI must show the exact preview and require an explicit separate human confirmation action. The identifier alone is not a verified human-presence credential and never replaces authorization. Missing role evidence fails closed; role cannot be inferred from grants or client headers. Final create/remove records the confirmation and self-confirmation in the same audit transaction.
          */
         post: operations["prepareChannelConnectionConfirmation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspaceId}/channel-connections/confirmations/{confirmationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verify the outcome of one exact own retained metadata confirmation.
+         * @description Read-only authoritative outcome for a known confirmation identifier, including after session loss. Require current authoritative owner/admin role plus nashir.channel_connections.manage and the same authenticated actor and route workspace as the stored evidence; current owner/admin role need not equal the historic issuance role for this read only. Malformed, absent, different-actor or different-workspace identifiers all return generic 404 after authorization; 404 never proves non-commit. Reject query keys and request bodies. Serialize the exact scoped evidence read with the existing mutation's confirmation row lock on the primary database in a bounded transaction: wait for any in-flight consume transaction, read the committed row, then evaluate the database clock after lock acquisition. A consumed row proves committed metadata create/remove because consumption and the domain write are atomic. A still unconsumed, unexpired row is awaiting_expiry, not a terminal non-commit. Report expired_unused only when the locked row remains unconsumed and the database clock has reached its expiry, so the existing atomic consume predicate cannot subsequently accept that exact confirmation. Lock timeout, unavailable database, inconsistent evidence or uncertain read must not return a terminal state; use canonical ErrorModel (503 for unavailable/timeout, default for other internal errors). No new receipt, mutation, replay, connection, capability, permission, credential, audit write or retention change. Never disclose the original intent fingerprint, raw metadata, idempotency key, role snapshot, actor identifier or audit body. The receipt describes only the historical outcome of this exact confirmation, never the current channel state or the outcome of another confirmation. Missing or unrelated evidence cannot authorize another create or remove; the UI must not automatically retry, infer success from listing, or derive new write authority. All responses must be non-cacheable.
+         */
+        get: operations["verifyOwnChannelMetadataConfirmation"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2839,6 +2863,62 @@ export interface components {
                 channel: components["schemas"]["ChannelConnection"];
             };
         };
+        ChannelMetadataConfirmationCommittedReceipt: {
+            /** Format: uuid */
+            confirmationId: string;
+            workspaceId: string;
+            /** @enum {string} */
+            action: "create" | "remove";
+            /** @constant */
+            state: "committed";
+            /** Format: date-time */
+            issuedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /**
+             * Format: date-time
+             * @description Server time of atomically committed consumption before expiry.
+             */
+            consumedAt: string;
+            /** @description Historical consumed resource identifier, not evidence of its present existence, state or authority. */
+            resourceId: string;
+        };
+        ChannelMetadataConfirmationUnconsumedReceipt: {
+            /** Format: uuid */
+            confirmationId: string;
+            workspaceId: string;
+            /** @enum {string} */
+            action: "create" | "remove";
+            /**
+             * @description Unresolved is discovery-only; awaiting_expiry or expired_unused require exact serialized verification.
+             * @enum {string}
+             */
+            state: "unresolved" | "awaiting_expiry" | "expired_unused";
+            /** Format: date-time */
+            issuedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            consumedAt: null;
+            resourceId: null;
+        };
+        ChannelMetadataConfirmationDiscoveryResponse: {
+            data: (components["schemas"]["ChannelMetadataConfirmationCommittedReceipt"] | (components["schemas"]["ChannelMetadataConfirmationUnconsumedReceipt"] & {
+                /** @constant */
+                state?: "unresolved";
+            }))[];
+            meta: {
+                count: number;
+                hasMore: boolean;
+                /** @description Opaque cursor only when another page exists; otherwise null. Scope is always derived from current auth. */
+                nextCursor: string | null;
+            };
+        };
+        ChannelMetadataConfirmationVerificationResponse: {
+            data: components["schemas"]["ChannelMetadataConfirmationCommittedReceipt"] | (components["schemas"]["ChannelMetadataConfirmationUnconsumedReceipt"] & {
+                /** @enum {unknown} */
+                state?: "awaiting_expiry" | "expired_unused";
+            });
+        };
         /** @description Vault-backed credential reference. Raw secret values are never stored or returned. */
         IntegrationCredential: {
             id: string;
@@ -3257,6 +3337,8 @@ export interface components {
         LinkedProductIdQuery: string;
         /** @description Required for POST create/link operations to prevent duplicate writes. */
         IdempotencyKeyHeader: string;
+        /** @description Server-issued confirmation identifier used solely to verify own retained historical evidence, never a credential or a permission. */
+        ChannelMetadataConfirmationIdPath: string;
         /** @description Server-issued pending confirmation identifier for exact channel metadata create/remove. Not permission or provider authorization. Duplicate, missing, invalid, expired, mismatched, stale or already-consumed identifiers fail closed with review.required except exact authorized create idempotency replay. */
         ChannelMetadataConfirmationIdHeader: string;
         /** @description Previously observed server-owned resource version, required on DataSource and ChannelConnection PATCH and DELETE. Exactly one canonical positive decimal integer; no wildcard, duplicate header or If-Match substitute. Validate range 1..2147483647; compare atomically within the workspace-scoped write transaction. */
@@ -5528,6 +5610,44 @@ export interface operations {
             default: components["responses"]["DefaultError"];
         };
     };
+    listOwnChannelMetadataConfirmations: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of records to return. */
+                limit?: components["parameters"]["LimitQuery"];
+                /** @description Cursor for the next page. */
+                cursor?: components["parameters"]["CursorQuery"];
+            };
+            header?: {
+                /** @description Optional client request tracking identifier. */
+                "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                /** @description Stable opaque workspace identifier. */
+                workspaceId: components["parameters"]["WorkspaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Own retained confirmation evidence; a page is never proof of non-commit. */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelMetadataConfirmationDiscoveryResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["PermissionDenied"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["DefaultError"];
+        };
+    };
     prepareChannelConnectionConfirmation: {
         parameters: {
             query?: never;
@@ -5561,6 +5681,41 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationFailed"];
+            default: components["responses"]["DefaultError"];
+        };
+    };
+    verifyOwnChannelMetadataConfirmation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional client request tracking identifier. */
+                "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                /** @description Stable opaque workspace identifier. */
+                workspaceId: components["parameters"]["WorkspaceIdPath"];
+                /** @description Server-issued confirmation identifier used solely to verify own retained historical evidence, never a credential or a permission. */
+                confirmationId: components["parameters"]["ChannelMetadataConfirmationIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authoritative historical outcome of this exact retained confirmation. */
+            200: {
+                headers: {
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelMetadataConfirmationVerificationResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["PermissionDenied"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["DefaultError"];
         };
     };
