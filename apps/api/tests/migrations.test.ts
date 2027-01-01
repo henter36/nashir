@@ -62,6 +62,7 @@ async function resetDatabase() {
         schema_migrations
       CASCADE;
     `);
+    await pool.query("DROP DOMAIN IF EXISTS connection_metadata_status");
     await pool.query(
       "DROP FUNCTION IF EXISTS enforce_store_strategic_plan_version()"
     );
@@ -72,6 +73,7 @@ async function resetDatabase() {
 
 async function removeConnectionMigration(pool: pg.Pool) {
   await pool.query("DROP TABLE channel_connections, data_sources");
+  await pool.query("DROP DOMAIN connection_metadata_status");
   await pool.query("DELETE FROM schema_migrations WHERE filename = $1", [
     "20260612000005_connection_metadata.sql"
   ]);

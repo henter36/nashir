@@ -1,12 +1,15 @@
 -- Metadata-only foundation. A verified provider integration and its evidence
 -- transitions require later authorization and must explicitly evolve this gate.
+CREATE DOMAIN connection_metadata_status AS text
+  DEFAULT 'not_connected' CHECK (VALUE = 'not_connected');
+
 CREATE TABLE data_sources (
   id text PRIMARY KEY CHECK (char_length(btrim(id)) > 0),
   workspace_id text NOT NULL CHECK (char_length(btrim(workspace_id)) > 0),
   type text NOT NULL CHECK (char_length(btrim(type)) > 0),
   provider text NOT NULL CHECK (char_length(btrim(provider)) > 0),
   display_name text NOT NULL CHECK (char_length(btrim(display_name)) > 0),
-  connection_status text NOT NULL DEFAULT 'not_connected' CHECK (connection_status = 'not_connected'),
+  connection_status connection_metadata_status NOT NULL,
   last_sync_status text CHECK (last_sync_status IS NULL),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -20,7 +23,7 @@ CREATE TABLE channel_connections (
   provider text NOT NULL CHECK (char_length(btrim(provider)) > 0),
   channel_type text NOT NULL CHECK (char_length(btrim(channel_type)) > 0),
   display_name text NOT NULL CHECK (char_length(btrim(display_name)) > 0),
-  connection_status text NOT NULL DEFAULT 'not_connected' CHECK (connection_status = 'not_connected'),
+  connection_status connection_metadata_status NOT NULL,
   capability_summary text CHECK (capability_summary IS NULL),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
