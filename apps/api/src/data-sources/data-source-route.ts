@@ -1,11 +1,15 @@
 import type {
   FastifyPluginCallback,
   FastifyReply,
-  FastifyRequest,
-  onRequestHookHandler
+  FastifyRequest
 } from "fastify";
-import { createHttpErrorResponse } from "../error-model.js";
-import { evaluatePermissionGuard } from "../permission-guard.js";
+import {
+  sendMetadataError as sendError,
+  metadataNotFound as notFound,
+  metadataBadRequest,
+  requireLocalMetadataPermission as requirePermission,
+  installLocalMetadataHttp
+} from "../local-metadata-http.js";
 import type { DataSourceRepository } from "./data-source-repository.js";
 
 const PATH = "/workspaces/:workspaceId/data-sources";
@@ -20,33 +24,7 @@ interface Options {
     reply: FastifyReply
   ) => Promise<void>;
 }
-function sendError(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  statusCode: number,
-  code: string,
-  message: string
-) {
-  const error = createHttpErrorResponse({
-    code,
-    message,
-    statusCode,
-    correlationId: request.correlationId
-  });
-  return reply.code(error.statusCode).send(error.body);
-}
-function notFound(request: FastifyRequest, reply: FastifyReply) {
-  return sendError(request, reply, 404, "NOT_FOUND", "Resource not found.");
-}
-function badRequest(request: FastifyRequest, reply: FastifyReply) {
-  return sendError(
-    request,
-    reply,
-    400,
-    "BAD_REQUEST",
-    "Invalid data source request."
-  );
-}
+const badRequest = metadataBadRequest("Invalid data source request.");
 function invalid(request: FastifyRequest, reply: FastifyReply) {
   return sendError(
     request,
@@ -55,31 +33,6 @@ function invalid(request: FastifyRequest, reply: FastifyReply) {
     "VALIDATION_FAILED",
     "Invalid data source metadata."
   );
-}
-function requirePermission(permission: string): onRequestHookHandler {
-  return (request, reply, done) => {
-    const ctx = request.requestContext;
-    if (
-      !request.localE2eAuth ||
-      !request.verifiedIdentityContext ||
-      ctx?.workspaceId !== (request.params as Params).workspaceId ||
-      ctx.actorId !== request.verifiedIdentityContext.actorId
-    ) {
-      notFound(request, reply);
-      return;
-    }
-    if (
-      !evaluatePermissionGuard({
-        requiredPermission: permission,
-        grantedPermissions: ctx.grantedPermissions ?? [],
-        requestContext: ctx
-      }).ok
-    ) {
-      sendError(request, reply, 403, "FORBIDDEN", "Forbidden.");
-      return;
-    }
-    done();
-  };
 }
 function hasQuery(request: FastifyRequest) {
   return Object.keys(request.query as Record<string, unknown>).length > 0;
@@ -128,29 +81,12 @@ export const dataSourcePlugin: FastifyPluginCallback<Options> = (
       requirePermission("nashir.data_sources.manage")
     ]
   };
-  app.addHook("onSend", (_request, reply, payload, next) => {
-    reply.header("Cache-Control", "no-store");
-    next(null, payload);
-  });
-  app.setErrorHandler((error, request, reply) => {
-    if (
-      error &&
-      typeof error === "object" &&
-      "statusCode" in error &&
-      typeof error.statusCode === "number" &&
-      error.statusCode >= 400 &&
-      error.statusCode < 500
-    )
-      return badRequest(request, reply);
-    request.log.error("Data source metadata request failed.");
-    return sendError(
-      request,
-      reply,
-      500,
-      "INTERNAL_SERVER_ERROR",
-      "Internal server error."
-    );
-  });
+  installLocalMetadataHttp(
+    app,
+    badRequest,
+    "Data source metadata request failed."
+  );
+
   app.get<{ Params: Params }>(PATH, read, async (request, reply) => {
     const query = { ...(request.query as Record<string, unknown>) };
     if (Object.hasOwn(query, "limit")) {
