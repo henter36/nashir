@@ -14,14 +14,14 @@ if (
   process.env.NODE_ENV !== "test" ||
   process.env.NASHIR_CHANNEL_BROWSER_TEST !== "1"
 )
-  throw Error("Explicit isolated channel browser test required");
+  throw new Error("Explicit isolated channel browser test required");
 const url = new URL(process.env.TEST_DATABASE_URL ?? "");
 if (
   url.protocol !== "postgresql:" ||
   url.hostname !== "127.0.0.1" ||
   !/^\/nashir_channels_ui_test_\d+$/.test(url.pathname)
 )
-  throw Error("Isolated loopback channel browser DB required");
+  throw new Error("Isolated loopback channel browser DB required");
 const membership = createLocalE2eWorkspaceMembershipResolver();
 const runtime = createLocalProductRuntimeDependencies({
   env: {

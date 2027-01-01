@@ -1,4 +1,4 @@
-import { getProductCatalogApiConfig, createIdempotencyKey } from "./productCatalogApi.js";
+import { getProductCatalogApiConfig } from "./productCatalogApi.js";
 
 const statuses = new Set(["not_connected", "connected", "error", "expired"]);
 const labels = {
@@ -10,9 +10,11 @@ const labels = {
 };
 export class ChannelMetadataError extends Error {
   constructor(status, requestId = "", errorCode = "") {
-    super(errorCode === "conflict.version_mismatch" ? "تغيرت القناة منذ فتحها. راجع النسخة الحالية." :
-      errorCode === "review.required" ? "يلزم تأكيد جديد ومطابق من المالك أو المدير." :
-      labels[status] || "تعذر التحقق من نتيجة الطلب.");
+    const codeLabels={
+      "conflict.version_mismatch":"تغيرت القناة منذ فتحها. راجع النسخة الحالية.",
+      "review.required":"يلزم تأكيد جديد ومطابق من المالك أو المدير."
+    };
+    super(Object.hasOwn(codeLabels,errorCode)?codeLabels[errorCode]:(labels[status]||"تعذر التحقق من نتيجة الطلب."));
     this.name = "ChannelMetadataError";
     this.status = status;
     this.errorCode = errorCode;
@@ -62,7 +64,11 @@ export function channelRemovable(channel) {
 export const channelUnknown = error => !error?.status || error.status>=500 || [408,429].includes(error.status);
 export const channelErrorText = error => (error?.message || "تعذر التحقق.")+(error?.requestId ? " (مرجع الطلب: "+error.requestId+")" : "");
 export const channelRecoveryExpired = start => Date.now()-start>=23*60*60*1000;
-export { createIdempotencyKey as newChannelKey };
+export function newChannelKey(crypto=globalThis.crypto) {
+  if (typeof crypto?.randomUUID==="function") return crypto.randomUUID();
+  if (typeof crypto?.getRandomValues!=="function") throw new ChannelMetadataError(0);
+  return "channel-"+Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,"0")).join("");
+}
 
 function requireVersion(version) {
   if (!validVersion(version)) throw new ChannelMetadataError(422);
@@ -119,7 +125,7 @@ export function makeChannelMetadataApi(config=getProductCatalogApiConfig(),fetch
     const meta=payload?.meta;
     const rows=payload?.data;
     if (!Array.isArray(rows) || !rows.every(row=>validChannel(row,config.workspaceId)) ||
-      !meta || meta.count!==rows.length || typeof meta.hasMore!=="boolean" ||
+      meta?.count!==rows.length || typeof meta.hasMore!=="boolean" ||
       (meta.hasMore ? !isText(meta.nextCursor) || meta.nextCursor===cursor || !rows.length : meta.nextCursor!==null)) throw new ChannelMetadataError(0);
     const ids=new Set(knownIds);
     for (const row of rows) {

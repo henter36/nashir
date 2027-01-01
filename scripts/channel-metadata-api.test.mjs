@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {makeChannelMetadataApi,channelCreateBody,sameChannel,channelRemovable,channelUnknown} from "../src/utils/channelMetadataApi.js";
+import {makeChannelMetadataApi,channelCreateBody,sameChannel,channelRemovable,channelUnknown,newChannelKey} from "../src/utils/channelMetadataApi.js";
 const config={configured:true,baseUrl:"http://local.invalid",workspaceId:"workspace-a",accessToken:"token"};
 const root=config.baseUrl+"/workspaces/workspace-a/channel-connections";
 const meta={displayName:"Name",provider:"Declared",channelType:"social",dataSourceId:null};
@@ -88,4 +88,11 @@ test("ambiguous responses remain ambiguous including 408, 429, 503 and lost tran
     await assert.rejects(api.list(),error=>error.status===status&&error.requestId==="safe-req"&&channelUnknown(error)===[408,429,500,503].includes(status));
   }
   await assert.rejects(makeChannelMetadataApi(config,async()=>{throw Error("network");}).create(createPreview,"retry-key"),error=>channelUnknown(error));
+});
+
+test("creation keys use cryptographic uniqueness, with no time-based fallback",()=>{
+  assert.equal(newChannelKey({randomUUID:()=>confirmationId}),confirmationId);
+  const makeCrypto=byte=>({getRandomValues:values=>values.fill(byte)});
+  assert.notEqual(newChannelKey(makeCrypto(1)),newChannelKey(makeCrypto(2)));
+  assert.throws(()=>newChannelKey({}),{status:0});
 });

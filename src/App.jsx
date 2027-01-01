@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   CalendarDays,
@@ -107,7 +107,12 @@ export default function App() {
   const [campaignOrigin, setCampaignOrigin] = useState(null);
   const [campaignProductId, setCampaignProductId] = useState(null);
 
+  const channelCreateBlocked = useRef(false);
   const navigateToScreen = (screen, context = {}) => {
+    if (activeScreen === "dataSourcesHub" && screen !== activeScreen && channelCreateBlocked.current) {
+      window.alert("لا يمكن مغادرة مركز المصادر أثناء حفظ القناة أو قبل التحقق من نتيجة الحفظ.");
+      return;
+    }
     setCampaignOrigin(
       screen === "campaigns" && context?.campaignOrigin === "product-intelligence"
         ? "product-intelligence"
@@ -173,7 +178,7 @@ export default function App() {
   if (activeScreen === "storeSetup") pageContent = <StoreSetupPage onCreateCampaign={() => navigateToScreen("campaigns")} />;
   if (activeScreen === "productCatalog") pageContent = <ProductCatalogPage />;
   if (activeScreen === "productIntelligence") pageContent = <ProductIntelligencePage onNavigate={navigateToScreen} />;
-  if (activeScreen === "dataSourcesHub") pageContent = <DataSourcesHubPage />;
+  if (activeScreen === "dataSourcesHub") pageContent = <DataSourcesHubPage onCreateNavigationBlock={locked => { channelCreateBlocked.current = locked; }} />;
   if (activeScreen === "assetLibrary") pageContent = <AssetLibraryPage />;
 
   if (activeScreen === "campaigns") pageContent = <CampaignWizardPage campaignOrigin={campaignOrigin} campaignProductId={campaignProductId} onNavigate={navigateToScreen} />;

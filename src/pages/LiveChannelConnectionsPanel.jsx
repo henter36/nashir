@@ -22,24 +22,25 @@ function Info({label,value}) {
 }
 function ExactMetadata({metadata,sources=[]}) {
   const source=sources.find(row=>row.id===metadata.dataSourceId);
+  let sourceLabel=metadata.dataSourceId??"بلا مصدر";
+  if(source)sourceLabel=source.displayName+" — "+source.id;
   return <>
     <Info label="اسم القناة" value={metadata.displayName}/>
     <Info label="المزود" value={metadata.provider}/>
     <Info label="نوع القناة" value={metadata.channelType}/>
-    <Info label="المصدر المرتبط" value={metadata.dataSourceId ? (source ? source.displayName+" — "+metadata.dataSourceId : metadata.dataSourceId) : "بلا مصدر"}/>
+    <Info label="المصدر المرتبط" value={sourceLabel}/>
   </>;
 }
-function CreatePanel({draft,setDraft,sources,sourceMore,prepare,preview,unknown,recoveryExpired,reconciled,confirm,cancel,finish,busy}) {
+function CreatePanel({draft,setDraft,sources,sourceMore,prepare,preview,unknown,recoveryExpired,confirm,cancel,busy}) {
   if (preview) return <section className="panel live-source-form" aria-label="معاينة إنشاء القناة">
     <h2>معاينة إنشاء القناة</h2>
     <ExactMetadata metadata={preview.metadata} sources={sources.rows}/>
     <Info label="انتهاء التأكيد" value={time(preview.expiresAt)}/>
     <p>سجل وصفي غير متصل. يتطلب الحفظ تأكيدًا منفصلًا من مالك أو مدير مخول. لا يُنشئ اتصالًا خارجيًا.</p>
     {unknown && <p role="alert">قد تكون القناة قد حُفظت بالفعل. أعد الطلب نفسه بالمفتاح والتأكيد نفسيهما للتحقق دون إنشاء مكرر. لا تغادر المركز ما دامت النتيجة مجهولة.</p>}
-    {recoveryExpired && <p role="alert">انتهت نافذة الاسترجاع الآمن. راجع القائمة كاملة أو اطلب التحقق المستقل من مسؤول مخول قبل البدء بإنشاء جديد.</p>}
+    {recoveryExpired && <p role="alert">انتهت نافذة الاسترجاع الآمن. القائمة لا تثبت نتيجة الطلب السابق. يلزم التحقق المستقل من مسؤول مخول؛ لن يُسمح بالإنشاء الجديد من هذه الجلسة.</p>}
     <div className="action-row">
       {!recoveryExpired && <button type="button" className="primary-button" disabled={busy} onClick={confirm}>{unknown ? "التحقق بإعادة طلب حفظ القناة" : "تأكيد إنشاء القناة"}</button>}
-      {recoveryExpired && <button type="button" className="secondary-button" disabled={busy || !reconciled} onClick={finish}>إنهاء الاسترجاع دون إنشاء</button>}
       <button type="button" className="secondary-button" disabled={busy || unknown} onClick={cancel}>إلغاء المعاينة</button>
     </div>
   </section>;
@@ -88,7 +89,7 @@ function ChannelDetails({detail,name,setName,busy,rename,prepareRemove,removePre
   </>;
 }
 
-export default function LiveChannelConnectionsPanel({styles}) {
+export default function LiveChannelConnectionsPanel({styles,onCreateNavigationBlock}) {
   const api=useMemo(()=>makeChannelMetadataApi(),[]);
   const sourceApi=useMemo(()=>makeDataSourceApi(),[]);
   const [list,setList]=useState(emptyList), [detail,setDetail]=useState(emptyDetail);
@@ -96,8 +97,8 @@ export default function LiveChannelConnectionsPanel({styles}) {
   const [busy,setBusy]=useState(false), [notice,setNotice]=useState("");
   const [formOpen,setFormOpen]=useState(false), [draft,setDraft]=useState(blank);
   const [name,setName]=useState(""), [preview,setPreview]=useState(null), [removePreview,setRemovePreview]=useState(null);
-  const [unknown,setUnknown]=useState(false), [recoveryExpired,setRecoveryExpired]=useState(false), [reconciled,setReconciled]=useState(false);
-  const pending=useRef(false), sequence=useRef(0), selectedSequence=useRef(0), intent=useRef(null), recoveryScan=useRef(false);
+  const [unknown,setUnknown]=useState(false), [recoveryExpired,setRecoveryExpired]=useState(false);
+  const pending=useRef(false), sequence=useRef(0), selectedSequence=useRef(0), intent=useRef(null), navigationLocked=useRef(false);
 
   const refresh=useCallback(async()=>{
     const current=++sequence.current;
@@ -119,11 +120,14 @@ export default function LiveChannelConnectionsPanel({styles}) {
     return ()=>{active=false;invalidate();};
   },[refresh,invalidate]);
   useEffect(()=>{
-    if (!unknown) return;
-    const warn=event=>{event.preventDefault();event.returnValue="";};
+    const warn=event=>{if(navigationLocked.current){event.preventDefault();event.returnValue="";}};
     window.addEventListener("beforeunload",warn);
     return ()=>window.removeEventListener("beforeunload",warn);
-  },[unknown]);
+  },[]);
+
+  function lockNavigation(locked){
+    navigationLocked.current=locked;onCreateNavigationBlock?.(locked);
+  }
 
   function begin() {
     if(pending.current) return false;
@@ -144,7 +148,7 @@ export default function LiveChannelConnectionsPanel({styles}) {
   async function reload(){
     if(!begin())return;
     clearDetail();
-    try {const result=await refresh();if(recoveryExpired){recoveryScan.current=!!result;setReconciled(!!result&&!result.nextCursor);}}
+    try {await refresh();}
     finally{end();}
   }
   async function more(){
@@ -152,19 +156,18 @@ export default function LiveChannelConnectionsPanel({styles}) {
     try {
       const result=await api.list(list.nextCursor,list.rows.map(row=>row.id));
       setList(old=>({...old,rows:[...old.rows,...result.rows],nextCursor:result.nextCursor}));
-      if(recoveryExpired&&recoveryScan.current&&!result.nextCursor)setReconciled(true);
     }catch(error){setNotice(channelErrorText(error));}finally{end();}
   }
   async function openNew(){
     if(formOpen||!begin())return;
     setFormOpen(true);setDraft(blank);setRemovePreview(null);setSources(emptyList);
-    try{const result=await sourceApi.list();setSources({status:"ready",...result,error:""});}
+    try{const result=await sourceApi.page();setSources({status:"ready",...result,error:""});}
     catch(error){setSources({status:"failed",rows:[],nextCursor:null,error:channelErrorText(error)});}
     finally{end();}
   }
   async function sourceMore(){
     if(!sources.nextCursor||!begin())return;
-    try{const result=await sourceApi.list(sources.nextCursor,sources.rows.map(row=>row.id));setSources(old=>({...old,rows:[...old.rows,...result.rows],nextCursor:result.nextCursor}));}
+    try{const result=await sourceApi.page(sources.nextCursor,sources.rows.map(row=>row.id));setSources(old=>({...old,rows:[...old.rows,...result.rows],nextCursor:result.nextCursor}));}
     catch(error){setNotice(channelErrorText(error));}finally{end();}
   }
   function cancelNew(){
@@ -174,9 +177,10 @@ export default function LiveChannelConnectionsPanel({styles}) {
   async function prepareNew(event){
     event.preventDefault();if(!begin())return;
     try{
+      const key=newChannelKey();
       const result=await api.prepareCreate(channelCreateBody(draft));
       // The server preview, not a mutable form, owns the exact intent/key.
-      intent.current={preview:result,key:newChannelKey(),startedAt:Date.now()};
+      intent.current={preview:result,key,startedAt:null};
       setPreview(result);
     }catch(error){setNotice(channelErrorText(error));}
     finally{end();}
@@ -184,24 +188,20 @@ export default function LiveChannelConnectionsPanel({styles}) {
   async function confirmNew(){
     if(!intent.current||!begin())return;
     const request=intent.current;
+    lockNavigation(true);
     try{
-      if(unknown&&channelRecoveryExpired(request.startedAt)){recoveryScan.current=false;setRecoveryExpired(true);setReconciled(false);setNotice("انتهت نافذة الاسترجاع. تحقق من السجل أولًا.");return;}
-      if(!unknown&&Date.now()>=Date.parse(request.preview.expiresAt)){intent.current=null;setPreview(null);setNotice("انتهت المعاينة. اطلب معاينة جديدة.");return;}
+      if(unknown&&channelRecoveryExpired(request.startedAt)){setRecoveryExpired(true);setNotice("انتهت نافذة الاسترجاع. تحقق من نتيجة الطلب السابق.");return;}
+      request.startedAt??=Date.now();
       const channel=await api.create(request.preview,request.key);
-      intent.current=null;setPreview(null);setUnknown(false);setRecoveryExpired(false);setReconciled(false);setFormOpen(false);setDraft(blank);
+      intent.current=null;setPreview(null);setUnknown(false);setRecoveryExpired(false);lockNavigation(false);setFormOpen(false);setDraft(blank);
       setNotice("تم حفظ سجل القناة دون تفعيل اتصال.");
       await Promise.all([refresh(),loadDetail(channel.id)]);
     }catch(error){
       const ambiguous=unknown||channelUnknown(error);
       setUnknown(ambiguous);
       setNotice(ambiguous?uncertainText(error,"تعذر التحقق من حفظ القناة."):channelErrorText(error));
-      if(!ambiguous){intent.current=null;setPreview(null);}
+      if(!ambiguous){intent.current=null;setPreview(null);lockNavigation(false);}
     }finally{end();}
-  }
-  function finishRecovery(){
-    if(!recoveryExpired||!reconciled||!recoveryScan.current||list.nextCursor||list.status!=="ready"||pending.current)return;
-    intent.current=null;setPreview(null);setUnknown(false);setRecoveryExpired(false);setReconciled(false);setFormOpen(false);setDraft(blank);
-    setNotice("أُغلق الاسترجاع دون إنشاء جديد. لا تُعد إنشاء القناة قبل التحقق المستقل من نتيجة الطلب السابق.");
   }
   async function rename(event){
     event.preventDefault();
@@ -231,7 +231,6 @@ export default function LiveChannelConnectionsPanel({styles}) {
     const current=removePreview;
     if(!current||!begin())return;
     try{
-      if(Date.now()>=Date.parse(current.expiresAt)){setNotice("انتهت معاينة الحذف. اطلب معاينة جديدة.");setRemovePreview(null);return;}
       await api.remove(current);clearDetail();setNotice("تم حذف سجل القناة.");
     }catch(error){
       setNotice(channelUnknown(error)?uncertainText(error,"تعذر التحقق من الحذف. راجع القائمة قبل إعادة المحاولة."):channelErrorText(error));
@@ -242,6 +241,8 @@ export default function LiveChannelConnectionsPanel({styles}) {
 
   const needle=query.trim().toLowerCase();
   const rows=list.rows.filter(row=>[row.displayName,row.provider,row.channelType].some(value=>value.toLowerCase().includes(needle)));
+  const listSuffix=list.nextCursor?" سجل محمّل (القائمة غير مكتملة)":" قناة";
+  const listLabel=list.status==="ready"?list.rows.length+listSuffix:"العدد غير متاح";
   return <main dir="rtl" className="data-sources-page">
     <style>{styles}</style>
     <section className="page-hero"><div><h1>إدارة القنوات</h1><p>تسجيل القنوات وربطها بمصادر بيانات المتجر دون تفعيل اتصال خارجي.</p></div>
@@ -249,8 +250,8 @@ export default function LiveChannelConnectionsPanel({styles}) {
     </section>
     <section className="governance-strip"><ShieldCheck size={20}/><div><strong>إدارة السجلات الوصفية</strong><span>الحالة والقدرات من الخادم فقط. لا تُفعّل القناة بمجرد تسجيلها.</span></div></section>
     {notice&&<output className="panel live-source-notice">{notice}</output>}
-    {formOpen&&<CreatePanel draft={draft} setDraft={setDraft} sources={sources} sourceMore={sourceMore} prepare={prepareNew} preview={preview} unknown={unknown} recoveryExpired={recoveryExpired} reconciled={reconciled&&!list.nextCursor} confirm={confirmNew} cancel={cancelNew} finish={finishRecovery} busy={busy}/>}
-    <section className="tools-row"><label className="search-box"><span>البحث في القنوات المحملة</span><input value={query} onChange={event=>setQuery(event.target.value)} placeholder="الاسم أو المزود أو النوع"/></label><strong>{list.status==="ready"?list.rows.length+(list.nextCursor?" سجل محمّل (القائمة غير مكتملة)":" قناة"): "العدد غير متاح"}</strong></section>
+    {formOpen&&<CreatePanel draft={draft} setDraft={setDraft} sources={sources} sourceMore={sourceMore} prepare={prepareNew} preview={preview} unknown={unknown} recoveryExpired={recoveryExpired} confirm={confirmNew} cancel={cancelNew} busy={busy}/>}
+    <section className="tools-row"><label className="search-box"><span>البحث في القنوات المحملة</span><input value={query} onChange={event=>setQuery(event.target.value)} placeholder="الاسم أو المزود أو النوع"/></label><strong>{listLabel}</strong></section>
     <div className="main-layout">
       <section className="panel"><h2><Layers size={20}/> قائمة القنوات</h2>
         {list.status==="loading"&&<output>جاري تحميل القنوات...</output>}

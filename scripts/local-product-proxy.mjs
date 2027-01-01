@@ -57,9 +57,11 @@ function sourceMethodStatus(url, method) {
 function channelMethodStatus(url, method) {
   const [, , , , id] = url.split('?')[0].split('/')
   // Reject aliases of the reserved prepare segment, not merely arbitrary details.
-  const decoded = id === undefined ? undefined : decodeURIComponent(id)
+  let decoded
+  try { decoded = id === undefined ? undefined : decodeURIComponent(id) } catch { return 404 }
   if (decoded === 'confirmations' && id !== decoded) return 404
-  const methods = decoded === 'confirmations' ? ['POST'] : id ? ['GET', 'PATCH', 'DELETE'] : ['GET', 'POST']
+  if (decoded === 'confirmations') return method === 'POST' ? null : 405
+  const methods = id ? ['GET', 'PATCH', 'DELETE'] : ['GET', 'POST']
   return methods.includes(method) ? null : 405
 }
 

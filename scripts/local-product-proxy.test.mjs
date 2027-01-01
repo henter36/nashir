@@ -101,7 +101,7 @@ test('ChannelConnection proxy permits exactly six operations, not provider or al
   assert.equal(invoke(root+'/confirmations',{method:'POST'}).next,true)
   for(const method of ['PUT','DELETE','PATCH','HEAD']) assert.equal(invoke(root,{method}).status,405)
   for(const method of ['GET','PATCH','DELETE','PUT','HEAD']) assert.equal(invoke(root+'/confirmations',{method}).status,405)
-  for(const suffix of ['/id/connect','/id/credentials','/id%2Fsync','/%63onfirmations','/%2e%2e']) assert.equal(invoke(root+suffix,{method:'POST'}).status,404)
+  for(const suffix of ['/id/connect','/id/credentials','/id%2Fsync','/%63onfirmations','/%2e%2e','/%','/%GG','/%C0%AF']) assert.equal(invoke(root+suffix,{method:'POST'}).status,404)
   assert.equal(invoke(root,{headers:{origin:'https://foreign.invalid'}}).status,403)
   assert.deepEqual(invoke(root+'/confirmations',{method:'POST'}).headers,{host:'127.0.0.1:5173'})
 })
