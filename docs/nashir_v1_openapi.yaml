@@ -2787,10 +2787,11 @@ paths:
       tags:
         - DataSources
       summary: Update data source.
-      description: Updates displayName metadata only. Requires nashir.data_sources.manage permission. Connection and synchronization state remain server-owned and cannot be submitted by the caller. Emits audit event.
+      description: Updates displayName metadata only. Requires nashir.data_sources.manage permission. Connection and synchronization state remain server-owned and cannot be submitted by the caller. Emits audit event. Requires exactly one canonical X-Resource-Version header from the previously observed record. Missing or invalid version returns 422 validation.failed; stale version returns 409 conflict.version_mismatch after workspace-scoped authorization and lookup. Compare and increment the server-owned integer version in the same atomic write if metadata changes; a validated no-op retains its version and existing audit semantics; rejected operations produce no domain mutation or mutation audit.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/DataSourceIdPath"
+        - $ref: "#/components/parameters/RequiredMetadataResourceVersionHeader"
         - $ref: "#/components/parameters/RequestIdHeader"
       requestBody:
         required: true
@@ -2833,10 +2834,11 @@ paths:
       tags:
         - DataSources
       summary: Remove data source.
-      description: Removes a DataSource record. Requires nashir.data_sources.manage permission. Emits audit event.
+      description: Removes a DataSource record. Requires nashir.data_sources.manage permission. Emits audit event. Requires exactly one canonical X-Resource-Version header from the previously observed record. Missing or invalid version returns 422 validation.failed; stale version returns 409 conflict.version_mismatch after workspace-scoped authorization and lookup. Compare and write atomically; rejected operations produce no domain mutation or mutation audit.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/DataSourceIdPath"
+        - $ref: "#/components/parameters/RequiredMetadataResourceVersionHeader"
         - $ref: "#/components/parameters/RequestIdHeader"
       responses:
         "401":
@@ -2849,6 +2851,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
         default:
           $ref: "#/components/responses/DefaultError"
   /workspaces/{workspaceId}/channel-connections:
@@ -2903,13 +2907,16 @@ paths:
         - nonDisclosingMembershipCheck
         - permissionGuard
         - rejectBodyWorkspaceId
+        - verifiedWorkspaceRoleGuard
+        - channelMetadataConfirmationGuard
       tags:
         - ChannelConnections
       summary: Create channel connection.
-      description: Creates metadata only with server-initialized connectionStatus not_connected and capabilitySummary null. Requires nashir.channel_connections.manage permission (admin or owner); existing human-review requirement remains. An optional DataSource reference must be in the same workspace and does not establish a connection or grant capabilities. No raw credentials or external calls. Emits audit event.
+      description: Creates metadata only with server-initialized connectionStatus not_connected and capabilitySummary null. Requires nashir.channel_connections.manage permission (admin or owner). Requires an unexpired server-issued confirmation of the exact declared create metadata from the same verified actor and workspace, with current authoritative owner/admin membership role. Consume once atomically with the write, audit and idempotency completion. Exact same-key, same-confirmation replay may return the original completed 201 after rechecking current authorization; no new mutation. Missing, invalid, expired, mismatched or consumed confirmation without exact replay returns 409 review.required. An optional DataSource reference must be in the same workspace and does not establish a connection or grant capabilities. No raw credentials or external calls. Emits audit event.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/IdempotencyKeyHeader"
+        - $ref: "#/components/parameters/ChannelMetadataConfirmationIdHeader"
         - $ref: "#/components/parameters/RequestIdHeader"
       requestBody:
         required: true
@@ -2930,6 +2937,54 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ChannelConnectionResponse"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
+        default:
+          $ref: "#/components/responses/DefaultError"
+  /workspaces/{workspaceId}/channel-connections/confirmations:
+    post:
+      operationId: prepareChannelConnectionConfirmation
+      x-permission: nashir.channel_connections.manage
+      x-workspace-scope: route
+      x-membership-check: non-disclosing
+      x-human-review-required: false
+      x-audit-required: false
+      x-sensitive-operation: true
+      x-guard-chain:
+        - authGuard
+        - workspaceContextGuard
+        - nonDisclosingMembershipCheck
+        - permissionGuard
+        - rejectBodyWorkspaceId
+        - verifiedWorkspaceRoleGuard
+      tags:
+        - ChannelConnections
+      summary: Prepare an exact channel metadata confirmation.
+      description: Issues a pending single-use confirmation with a maximum ten-minute lifetime, bound server-side to the authenticated actor, authoritative current owner/admin role, workspace, operation and exact canonical intent. Create preview binds the declared metadata (omitted dataSourceId normalized to null) and verifies any linked source in the same workspace. Remove preview binds the existing same-workspace unconnected channel with null capability evidence and its exact server-side row state including resource version. No channel mutation, approval, connection, credential, provider call or capability grant occurs on preparation. The UI must show the exact preview and require an explicit separate human confirmation action. The identifier alone is not a verified human-presence credential and never replaces authorization. Missing role evidence fails closed; role cannot be inferred from grants or client headers. Final create/remove records the confirmation and self-confirmation in the same audit transaction.
+      parameters:
+        - $ref: "#/components/parameters/WorkspaceIdPath"
+        - $ref: "#/components/parameters/RequestIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChannelMetadataConfirmationRequest"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/PermissionDenied"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "201":
+          description: Pending confirmation preview; no channel mutation or authority granted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelMetadataConfirmationResponse"
         "409":
           $ref: "#/components/responses/Conflict"
         "422":
@@ -2990,10 +3045,11 @@ paths:
       tags:
         - ChannelConnections
       summary: Update channel connection.
-      description: Updates displayName metadata only. Requires nashir.channel_connections.manage permission (admin or owner). Connection state and capability evidence remain server-owned and cannot be submitted by the caller. Emits audit event.
+      description: Updates displayName metadata only. Requires nashir.channel_connections.manage permission (admin or owner). Connection state and capability evidence remain server-owned and cannot be submitted by the caller. Emits audit event. Requires exactly one canonical X-Resource-Version header from the previously observed record. Missing or invalid version returns 422 validation.failed; stale version returns 409 conflict.version_mismatch after workspace-scoped authorization and lookup. Compare and increment the server-owned integer version in the same atomic write if metadata changes; a validated no-op retains its version and existing audit semantics; rejected operations produce no domain mutation or mutation audit.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/ChannelConnectionIdPath"
+        - $ref: "#/components/parameters/RequiredMetadataResourceVersionHeader"
         - $ref: "#/components/parameters/RequestIdHeader"
       requestBody:
         required: true
@@ -3033,13 +3089,17 @@ paths:
         - workspaceContextGuard
         - nonDisclosingMembershipCheck
         - permissionGuard
+        - verifiedWorkspaceRoleGuard
+        - channelMetadataConfirmationGuard
       tags:
         - ChannelConnections
       summary: Remove channel connection.
-      description: Removes a ChannelConnection record. Requires nashir.channel_connections.manage permission (admin or owner). Emits audit event.
+      description: Permanently removes only an unconnected metadata ChannelConnection with no verified capability evidence; requires nashir.channel_connections.manage and current authoritative owner/admin membership role. Require unexpired server-issued exact remove confirmation for the same actor/workspace and unchanged channel row state and version. Consume once atomically with deletion and audit. Missing, invalid, expired, mismatched, stale or consumed confirmation returns 409 review.required without mutation. No provider revocation, credential deletion or publishing authority. Requires exactly one canonical X-Resource-Version header from the previously observed record. Missing or invalid version returns 422 validation.failed; stale version returns 409 conflict.version_mismatch after workspace-scoped authorization and lookup. Compare and write atomically; rejected operations produce no domain mutation or mutation audit.
       parameters:
         - $ref: "#/components/parameters/WorkspaceIdPath"
         - $ref: "#/components/parameters/ChannelConnectionIdPath"
+        - $ref: "#/components/parameters/ChannelMetadataConfirmationIdHeader"
+        - $ref: "#/components/parameters/RequiredMetadataResourceVersionHeader"
         - $ref: "#/components/parameters/RequestIdHeader"
       responses:
         "401":
@@ -3052,6 +3112,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationFailed"
         default:
           $ref: "#/components/responses/DefaultError"
   /workspaces/{workspaceId}/integration-credentials:
@@ -4538,6 +4600,23 @@ components:
         type: string
         minLength: 8
         maxLength: 255
+    ChannelMetadataConfirmationIdHeader:
+      name: X-Channel-Confirmation-Id
+      in: header
+      required: true
+      description: Server-issued pending confirmation identifier for exact channel metadata create/remove. Not permission or provider authorization. Duplicate, missing, invalid, expired, mismatched, stale or already-consumed identifiers fail closed with review.required except exact authorized create idempotency replay.
+      schema:
+        type: string
+        format: uuid
+    RequiredMetadataResourceVersionHeader:
+      name: X-Resource-Version
+      in: header
+      required: true
+      description: Previously observed server-owned resource version, required on DataSource and ChannelConnection PATCH and DELETE. Exactly one canonical positive decimal integer; no wildcard, duplicate header or If-Match substitute. Validate range 1..2147483647; compare atomically within the workspace-scoped write transaction.
+      schema:
+        type: string
+        pattern: '^[1-9][0-9]{0,9}$'
+        maxLength: 10
     IfMatchHeader:
       name: If-Match
       in: header
@@ -8363,6 +8442,7 @@ components:
         - lastSyncStatus
         - createdAt
         - updatedAt
+        - version
       properties:
         id:
           type: string
@@ -8390,6 +8470,12 @@ components:
         updatedAt:
           type: string
           format: date-time
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          readOnly: true
+          description: Server-owned optimistic concurrency revision; new records start at 1 and version increases atomically when metadata changes. Existing pre-version records begin at conservative version 2. Never wrap or reset for a live resource.
     DataSourceCreateRequest:
       type: object
       additionalProperties: false
@@ -8454,6 +8540,7 @@ components:
         - capabilitySummary
         - createdAt
         - updatedAt
+        - version
       properties:
         id:
           type: string
@@ -8486,6 +8573,12 @@ components:
         updatedAt:
           type: string
           format: date-time
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          readOnly: true
+          description: Server-owned optimistic concurrency revision; new records start at 1 and version increases atomically when metadata changes. Existing pre-version records begin at conservative version 2. Never wrap or reset for a live resource.
     ChannelConnectionCreateRequest:
       type: object
       additionalProperties: false
@@ -8536,6 +8629,69 @@ components:
             $ref: "#/components/schemas/ChannelConnection"
         meta:
           $ref: "#/components/schemas/PaginationMeta"
+    ChannelMetadataConfirmationRequest:
+      description: Strictly declared intent for a pending preview; never a human approval or verified state.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, metadata]
+          properties:
+            action:
+              type: string
+              enum: [create]
+            metadata:
+              $ref: "#/components/schemas/ChannelConnectionCreateRequest"
+        - type: object
+          additionalProperties: false
+          required: [action, channelConnectionId]
+          properties:
+            action:
+              type: string
+              enum: [remove]
+            channelConnectionId:
+              type: string
+              minLength: 1
+    ChannelMetadataConfirmationResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [confirmationId, workspaceId, expiresAt, action, metadata]
+              properties:
+                confirmationId:
+                  type: string
+                  format: uuid
+                workspaceId:
+                  type: string
+                expiresAt:
+                  type: string
+                  format: date-time
+                action:
+                  type: string
+                  enum: [create]
+                metadata:
+                  $ref: "#/components/schemas/ChannelConnectionCreateRequest"
+            - type: object
+              additionalProperties: false
+              required: [confirmationId, workspaceId, expiresAt, action, channel]
+              properties:
+                confirmationId:
+                  type: string
+                  format: uuid
+                workspaceId:
+                  type: string
+                expiresAt:
+                  type: string
+                  format: date-time
+                action:
+                  type: string
+                  enum: [remove]
+                channel:
+                  $ref: "#/components/schemas/ChannelConnection"
     IntegrationCredential:
       type: object
       required:

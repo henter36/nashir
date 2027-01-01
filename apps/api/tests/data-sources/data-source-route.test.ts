@@ -31,7 +31,8 @@ const headers = {
   "x-nashir-local-workspaces": "workspace-a",
   "x-nashir-granted-permissions": READ + "," + MANAGE,
   "idempotency-key": "source-key-001",
-  "x-request-id": "source-request"
+  "x-request-id": "source-request",
+  "x-resource-version": "1"
 };
 const body = {
   type: "store",
@@ -138,8 +139,13 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
   function create(options: Partial<InjectOptions> = {}) {
     return request({ method: "POST", url: A, payload: body, ...options });
   }
-  function patch(id: string, payload: Record<string, unknown>) {
-    return request({ method: "PATCH", url: A + "/" + id, payload });
+  function patch(id: string, payload: Record<string, unknown>, version = 1) {
+    return request({
+      method: "PATCH",
+      url: A + "/" + id,
+      payload,
+      headers: { "x-resource-version": String(version) }
+    });
   }
   function expectError(
     result: { status: number; body: unknown },
@@ -204,7 +210,8 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
         connectionStatus: "not_connected",
         lastSyncStatus: null,
         createdAt: expect.any(String),
-        updatedAt: expect.any(String)
+        updatedAt: expect.any(String),
+        version: 1
       }
     });
     expect(Number.isFinite(Date.parse(data.createdAt))).toBe(true);
@@ -355,7 +362,7 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
     expect(second.body.data.id).not.toBe(first.body.data.id);
     expect(await counts()).toEqual({ sources: 2, audit: 2, replay: 1 });
   });
-  it("retries an older transaction without letting updatedAt regress or duplicating audit", async () => {
+  it("rejects a stale waiting transaction without overwriting a newer commit or duplicating audit", async () => {
     const id = (await create()).body.data.id;
     let unblock!: () => void;
     let started!: () => void;
@@ -392,7 +399,8 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
       workspaceId: "workspace-a",
       actorId: "source-actor",
       id,
-      body: { displayName: "Older transaction" }
+      body: { displayName: "Older transaction" },
+      expectedVersion: 1
     });
     await begun;
     let newer;
@@ -403,14 +411,13 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
       unblock();
     }
     const result = await pending;
-    expect(result.outcome).toBe("ok");
-    if (result.outcome !== "ok") throw new Error("Expected successful retry");
-    expect(attempts).toBe(2);
-    expect(result.response.data.displayName).toBe("Older transaction");
-    expect(Date.parse(result.response.data.updatedAt)).toBeGreaterThanOrEqual(
-      Date.parse(newer.body.data.updatedAt)
-    );
-    expect(await counts()).toEqual({ sources: 1, audit: 3, replay: 1 });
+    expect(result.outcome).toBe("version_conflict");
+    expect(attempts).toBe(1);
+    expect(newer.body.data.version).toBe(2);
+    expect(
+      (await request({ method: "GET", url: A + "/" + id })).body.data
+    ).toEqual(newer.body.data);
+    expect(await counts()).toEqual({ sources: 1, audit: 2, replay: 1 });
   });
   it("fails closed with conflict instead of backdating if row timestamp remains ahead", async () => {
     await pool.query(
@@ -486,7 +493,12 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
     expect(changed).toEqual({
       status: 200,
       body: {
-        data: { ...original, displayName: "New", updatedAt: expect.any(String) }
+        data: {
+          ...original,
+          displayName: "New",
+          updatedAt: expect.any(String),
+          version: 2
+        }
       }
     });
     expect(
@@ -497,6 +509,63 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
       ).rows.map((row) => row.after_state.updatedFields)
     ).toEqual([[], ["displayName"]]);
     expect(await counts()).toEqual({ sources: 1, audit: 3, replay: 1 });
+  });
+  it("requires a canonical version, prevents stale PATCH and DELETE, and increments only current mutations", async () => {
+    const original = (await create()).body.data;
+    for (const value of ["", "0", "01", "*", "1, 1", "1.0", "2147483648"]) {
+      expectError(
+        await request({
+          method: "PATCH",
+          url: A + "/" + original.id,
+          headers: { "x-resource-version": value },
+          payload: { displayName: "Invalid" }
+        }),
+        422,
+        "validation.failed"
+      );
+    }
+    const missing = { ...headers };
+    Reflect.deleteProperty(missing, "x-resource-version");
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: A + "/" + original.id,
+          headers: missing
+        })
+      ).statusCode
+    ).toBe(422);
+    const [left, right] = await Promise.all([
+      patch(original.id, { displayName: "First" }),
+      patch(original.id, { displayName: "Second" })
+    ]);
+    expect([left.status, right.status].sort()).toEqual([200, 409]);
+    const winner = left.status === 200 ? left : right;
+    expect(winner.body.data.version).toBe(2);
+    expectError(
+      await patch(original.id, { displayName: "Stale" }),
+      409,
+      "conflict.version_mismatch"
+    );
+    expectError(
+      await request({ method: "DELETE", url: A + "/" + original.id }),
+      409,
+      "conflict.version_mismatch"
+    );
+    expect(await counts()).toEqual({ sources: 1, audit: 2, replay: 1 });
+    expect(
+      (await patch(original.id, { displayName: "Current" }, 2)).body.data
+        .version
+    ).toBe(3);
+    expect(
+      (
+        await request({
+          method: "DELETE",
+          url: A + "/" + original.id,
+          headers: { "x-resource-version": "3" }
+        })
+      ).status
+    ).toBe(204);
   });
   it("restricts linked deletion without silently unlinking, then deletes unlinked and audits exactly once", async () => {
     const source = (await create()).body.data;

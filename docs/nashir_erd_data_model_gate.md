@@ -322,6 +322,7 @@ Workspace
 - `connectionStatus` — server-owned verified status; new metadata records start `not_connected`
 - `lastSyncStatus` — server-owned synchronization evidence; initially null (unknown/no evidence)
 - `createdAt`, `updatedAt` — audit
+- `version` — server-owned monotonic concurrency revision
 
 ### ChannelConnection
 - `id` — identity
@@ -333,8 +334,13 @@ Workspace
 - `connectionStatus` — server-owned verified status; new metadata records start `not_connected`
 - `capabilitySummary` — server-owned verified capability evidence; initially null (unknown/no authority)
 - `createdAt`, `updatedAt` — audit
+- `version` — server-owned monotonic concurrency revision
 
 **Owner-approved clarification (2027-01-01, #259):** Create and update requests are metadata-only. Reject any client-supplied connection, synchronization, capability, credential or other undeclared fields; updates retain the existing displayName-only metadata surface. A declared provider, URL, preference, linked DataSource or simulated result never verifies connectivity or authorizes publishing. The existing four status values, workspace scope, permissions and human-review/audit safeguards remain intact. This is a logical contract boundary, not authority to implement connectors, persist raw credentials, change roles or deploy. Server transitions beyond the initial unconnected state require separately authorized verified integration evidence.
+
+**Owner-approved human confirmation (2027-01-01, #259):** For metadata-only ChannelConnection create/remove, the same authenticated owner/admin may explicitly confirm their exact operation. This is not a content approval, publishing grant or connection authorization. A server-issued pending confirmation is scoped to the verified actor, current authoritative membership role, workspace, operation and canonical metadata fingerprint or the existing unconnected row identity/state (including exact stored version). The preview must be displayed before an independent affirmative action. Confirmation identifiers are opaque, expire within ten minutes and are consumed once atomically with mutation and audit; exact authorized create idempotency replay may return its original receipt without another mutation. Absent/changed role, missing/mismatched/expired/consumed confirmation, changed target or cross-workspace reference fails closed. Audit records the exact confirmation reference, operation, actor/workspace and self-confirmation; no raw credentials or external authority. The pending confirmation is a technical governance record, not a new merchant domain or permissions group. No SQL/runtime/connector/deployment change is authorized by this contract amendment alone. Physical expiry cleanup, production authentication and retention remain separately gated.
+
+**Owner-approved concurrency requirement (2027-01-01, #259):** Both entities expose a server-owned, required integer `version` initialized to 1 for new records (existing records are conservatively backfilled to 2); every metadata-changing PATCH increments it atomically; accepted no-op PATCH retains the version. PATCH and DELETE require the exact previously observed `X-Resource-Version` for the same workspace/resource; reject missing or malformed tokens (422), stale tokens (409), and non-disclosed foreign or missing resources (404). Never infer a current version, accept a wildcard, timestamp or stale update, or silently retry a rejected write with a newer version. Channel removal confirmation additionally binds the exact version and current row evidence. Stale writes result in no mutation or mutation audit. A dedicated physical persistence/runtime gate must validate backfill, non-wrapping revision, atomic compare-and-swap and concurrent writer tests before dependent live UI is activated.
 
 ### Asset
 - `id` — identity

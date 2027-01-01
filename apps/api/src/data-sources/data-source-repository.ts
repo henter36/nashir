@@ -22,6 +22,7 @@ interface Row {
   last_sync_status: string | null;
   created_at: Date;
   updated_at: Date;
+  version: number;
   cursor_timestamp?: string;
 }
 function project(row: Row): Source {
@@ -34,7 +35,8 @@ function project(row: Row): Source {
     connectionStatus: row.connection_status,
     lastSyncStatus: row.last_sync_status,
     createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString()
+    updatedAt: row.updated_at.toISOString(),
+    version: row.version
   };
 }
 const text = z
@@ -89,11 +91,17 @@ interface Actor {
   correlationId?: string;
 }
 type CreateParams = Actor & { idempotencyKey: string; body: unknown };
-type UpdateParams = Actor & { id: string; body: unknown };
-type RemoveParams = Actor & { id: string };
+type UpdateParams = Actor & {
+  id: string;
+  body: unknown;
+  expectedVersion: number;
+};
+type RemoveParams = Actor & { id: string; expectedVersion: number };
 type Result =
   | { outcome: "ok"; response: Response }
-  | { outcome: "invalid_input" | "not_found" | "conflict" };
+  | {
+      outcome: "invalid_input" | "not_found" | "conflict" | "version_conflict";
+    };
 
 function validActor(actor: Actor) {
   return (
@@ -101,12 +109,16 @@ function validActor(actor: Actor) {
     text.safeParse(actor.actorId).success
   );
 }
+function validVersion(version: number) {
+  return Number.isInteger(version) && version >= 1 && version <= 2147483647;
+}
 function auditState(row: Source) {
   // Record lifecycle and identity, not user-provided free text.
   return {
     id: row.id,
     connectionStatus: row.connectionStatus,
-    lastSyncStatus: row.lastSyncStatus
+    lastSyncStatus: row.lastSyncStatus,
+    version: row.version
   };
 }
 
@@ -200,7 +212,8 @@ export class DataSourceRepository {
         const original = record.responseBody as unknown as Response;
         if (
           original.data?.id !== record.resourceId ||
-          original.data.workspaceId !== params.workspaceId
+          original.data.workspaceId !== params.workspaceId ||
+          !validVersion(original.data.version)
         )
           throw new Error("Data source replay reference mismatch");
         return { outcome: "ok", response: original };
@@ -243,7 +256,8 @@ export class DataSourceRepository {
     if (
       !input.success ||
       !validActor(params) ||
-      !text.safeParse(params.id).success
+      !text.safeParse(params.id).success ||
+      !validVersion(params.expectedVersion)
     )
       return { outcome: "invalid_input" };
     // The existing trigger uses transaction-start now(). If another writer
@@ -266,14 +280,23 @@ export class DataSourceRepository {
       );
       const current = selected.rows[0];
       if (!current) return { outcome: "not_found" };
+      if (current.version !== params.expectedVersion)
+        return { outcome: "version_conflict" };
       // Empty PATCH is allowed by the contract; do not advance updated_at on a no-op.
       const changed =
         displayName !== undefined && displayName !== current.display_name;
+      if (changed && current.version === 2147483647)
+        return { outcome: "conflict" };
       const next = changed
         ? (
             await db.query<Row>(
-              "UPDATE data_sources SET display_name=$3 WHERE workspace_id=$1 AND id=$2 AND updated_at <= now() RETURNING *",
-              [params.workspaceId, params.id, displayName]
+              "UPDATE data_sources SET display_name=$3,version=version+1 WHERE workspace_id=$1 AND id=$2 AND version=$4 AND updated_at <= now() RETURNING *",
+              [
+                params.workspaceId,
+                params.id,
+                displayName,
+                params.expectedVersion
+              ]
             )
           ).rows[0]
         : current;
@@ -293,12 +316,22 @@ export class DataSourceRepository {
 
   async remove(
     params: RemoveParams
-  ): Promise<"removed" | "not_found" | "conflict"> {
+  ): Promise<
+    "removed" | "not_found" | "conflict" | "version_conflict" | "invalid_input"
+  > {
+    if (!validVersion(params.expectedVersion)) return "invalid_input";
     try {
       return await this.audit.withTransaction(async (db) => {
-        const deleted = await db.query<Row>(
-          "DELETE FROM data_sources WHERE workspace_id=$1 AND id=$2 RETURNING *",
+        const selected = await db.query<Row>(
+          "SELECT * FROM data_sources WHERE workspace_id=$1 AND id=$2 FOR UPDATE",
           [params.workspaceId, params.id]
+        );
+        if (!selected.rows[0]) return "not_found";
+        if (selected.rows[0].version !== params.expectedVersion)
+          return "version_conflict";
+        const deleted = await db.query<Row>(
+          "DELETE FROM data_sources WHERE workspace_id=$1 AND id=$2 AND version=$3 RETURNING *",
+          [params.workspaceId, params.id, params.expectedVersion]
         );
         if (!deleted.rows[0]) return "not_found";
         await this.recordAudit(

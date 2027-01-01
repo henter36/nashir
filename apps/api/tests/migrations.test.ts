@@ -74,8 +74,9 @@ async function resetDatabase() {
 async function removeConnectionMigration(pool: pg.Pool) {
   await pool.query("DROP TABLE channel_connections, data_sources");
   await pool.query("DROP DOMAIN connection_metadata_status");
-  await pool.query("DELETE FROM schema_migrations WHERE filename = $1", [
-    "20260612000005_connection_metadata.sql"
+  await pool.query("DELETE FROM schema_migrations WHERE filename IN ($1,$2)", [
+    "20260612000005_connection_metadata.sql",
+    "20260612000006_connection_metadata_versions.sql"
   ]);
 }
 
@@ -412,6 +413,82 @@ describeDb("product persistence infrastructure migrations", () => {
         connection_status: "not_connected",
         capability_summary: null
       });
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("backfills both metadata versions conservatively and preserves legacy replay identity", async () => {
+    runMigrationCommand("up");
+    const pool = new Pool({ connectionString: getTestDatabaseUrl() });
+    try {
+      await pool.query("ALTER TABLE channel_connections DROP COLUMN version");
+      await pool.query("ALTER TABLE data_sources DROP COLUMN version");
+      await pool.query(
+        "DELETE FROM schema_migrations WHERE filename='20260612000006_connection_metadata_versions.sql'"
+      );
+      await pool.query(
+        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name) VALUES ('legacy-source','workspace-a','store','declared','Current name')"
+      );
+      await pool.query(
+        "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) VALUES ('legacy-channel','workspace-a','legacy-source','declared','social','Channel')"
+      );
+      const receipt = {
+        data: {
+          id: "legacy-source",
+          workspaceId: "workspace-a",
+          displayName: "Original name"
+        }
+      };
+      await pool.query(
+        `INSERT INTO idempotency_records
+        (workspace_id,actor_id,operation_name,idempotency_key,request_fingerprint,status,response_status_code,response_body,resource_id,expires_at)
+        VALUES ('workspace-a','actor','data_source.create','legacy-idempotency','fingerprint','completed',201,$1,'legacy-source',now()+interval '1 hour')`,
+        [receipt]
+      );
+      const before = (
+        await pool.query("SELECT id,display_name,updated_at FROM data_sources")
+      ).rows;
+      const expiry = (
+        await pool.query("SELECT expires_at FROM idempotency_records")
+      ).rows[0].expires_at;
+      expect(runMigrationCommand("up")).toContain(
+        "Applied: 20260612000006_connection_metadata_versions.sql"
+      );
+      expect(
+        (
+          await pool.query(
+            "SELECT id,display_name,updated_at FROM data_sources"
+          )
+        ).rows
+      ).toEqual(before);
+      expect(
+        (await pool.query("SELECT version FROM data_sources")).rows[0].version
+      ).toBe(2);
+      expect(
+        (await pool.query("SELECT version FROM channel_connections")).rows[0]
+          .version
+      ).toBe(2);
+      expect(
+        (
+          await pool.query(
+            "SELECT response_body,expires_at FROM idempotency_records"
+          )
+        ).rows[0]
+      ).toEqual({
+        response_body: { data: { ...receipt.data, version: 1 } },
+        expires_at: expiry
+      });
+      expect(
+        (
+          await pool.query(
+            "INSERT INTO data_sources (id,workspace_id,type,provider,display_name) VALUES ('new-source','workspace-a','store','declared','New') RETURNING version"
+          )
+        ).rows[0].version
+      ).toBe(1);
+      await expect(
+        pool.query("UPDATE data_sources SET version=0 WHERE id='new-source'")
+      ).rejects.toMatchObject({ code: "23514" });
     } finally {
       await pool.end();
     }
