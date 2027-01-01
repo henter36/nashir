@@ -82,3 +82,16 @@ test("repeat IDs, repeated cursors, incomplete traversal and network errors fail
   await assert.rejects(makeDataSourceApi(config,async()=>{throw Error("network");}).list(),{status:0});
   await assert.rejects(makeDataSourceApi(config,async()=>response({},200)).remove(row.id,1),{status:0});
 });
+
+test("optional source picker requests only one page and follows opaque continuation",async()=>{
+  const calls=[];
+  const api=makeDataSourceApi(config,async url=>{
+    calls.push(new URL(url).searchParams.get("cursor"));
+    return response({data:[calls.length===1?row:{...row,id:"next"}],meta:{count:1,hasMore:calls.length===1,nextCursor:calls.length===1?"opaque":null}});
+  });
+  const first=await api.page();
+  assert.deepEqual(calls,[null]);
+  assert.equal(first.nextCursor,"opaque");
+  assert.deepEqual((await api.page(first.nextCursor,first.rows.map(r=>r.id))).rows.map(r=>r.id),["next"]);
+  assert.deepEqual(calls,[null,"opaque"]);
+});

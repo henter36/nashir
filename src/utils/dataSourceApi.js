@@ -112,6 +112,7 @@ export function makeDataSourceApi(config = getProductCatalogApiConfig(), fetchIm
   }
   return {
     list: (cursor = null, knownIds = []) => fetchSourceBatch(listPage, 100, cursor, knownIds),
+    page: (cursor = null, knownIds = []) => fetchSourceBatch(listPage, 1, cursor, knownIds),
     get: async id => exactSource(await request(detailPath(id), 200), config, id),
     create: async (input, key) => exactSource(await request(collection, 201, {
       method: "POST", headers: {"Idempotency-Key": key}, body: JSON.stringify(sourceCreateBody(input))
