@@ -80,6 +80,7 @@ function versionConflict(request: FastifyRequest, reply: FastifyReply) {
     request,
     reply,
     409,
+    // Shared error mapper exposes conflict.version_mismatch on the wire.
     "VERSION_CONFLICT",
     "Resource version conflict. Reload before editing."
   );
@@ -106,6 +107,7 @@ export const dataSourcePlugin: FastifyPluginCallback<Options> = (
       requirePermission("nashir.data_sources.manage")
     ]
   };
+  app.addHook("onReady", async () => repository.assertReady());
   installLocalMetadataHttp(
     app,
     badRequest,

@@ -165,9 +165,42 @@ describe("channel metadata write safety contract", () => {
     ).toMatchObject({
       name: "X-Resource-Version",
       required: true,
-      schema: { type: "string", pattern: "^[1-9][0-9]{0,9}$" }
+      schema: { type: "string", maxLength: 10, pattern: expect.any(String) }
     });
     expect(components.parameters.ResourceVersionHeader.required).toBe(false);
+  });
+  it("version header accepts the full canonical int32 boundary and rejects out-of-range values", () => {
+    const pattern = new RegExp(
+      String(
+        components.parameters.RequiredMetadataResourceVersionHeader.schema
+          .pattern
+      ),
+      "u"
+    );
+    for (const value of [
+      "1",
+      "9",
+      "999999999",
+      "1000000000",
+      "2099999999",
+      "2147483646",
+      "2147483647"
+    ])
+      expect(pattern.test(value)).toBe(true);
+    for (const value of [
+      "0",
+      "01",
+      "1.0",
+      "-1",
+      "+1",
+      "2147483648",
+      "2147483650",
+      "9999999999",
+      "10000000000",
+      "*",
+      "1,2"
+    ])
+      expect(pattern.test(value)).toBe(false);
   });
   it("returns a required server-owned version on both entities; never accepts it in bodies", () => {
     for (const name of ["DataSource", "ChannelConnection"]) {

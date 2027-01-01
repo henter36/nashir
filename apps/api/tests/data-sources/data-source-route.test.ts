@@ -11,6 +11,7 @@ import {
   vi
 } from "vitest";
 import { buildApp } from "../../src/app.js";
+import { authorizeMetadataVersionWrite } from "../../src/connection-metadata-version.js";
 import { DataSourceRepository } from "../../src/data-sources/data-source-repository.js";
 import {
   createLocalE2eAuthGuardHook,
@@ -168,6 +169,73 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
       (SELECT count(*)::int FROM idempotency_records) AS replay`)
     ).rows[0];
   }
+  it("refuses startup on a missing migration record or disabled metadata guard", async () => {
+    const assertRefuses = async () => {
+      const attempted = buildApp({
+        logger: false,
+        dataSourceRepository: new DataSourceRepository(pool),
+        localE2eAuthGuardHook: createLocalE2eAuthGuardHook(),
+        workspaceMembershipResolver: createLocalE2eWorkspaceMembershipResolver()
+      });
+      try {
+        await expect(attempted.ready()).rejects.toThrow(
+          /version migration required/
+        );
+      } finally {
+        await attempted.close();
+      }
+    };
+    await pool.query(
+      "UPDATE schema_migrations SET filename='not-ready' WHERE filename='20260612000006_connection_metadata_versions.sql'"
+    );
+    try {
+      await assertRefuses();
+    } finally {
+      await pool.query(
+        "UPDATE schema_migrations SET filename='20260612000006_connection_metadata_versions.sql' WHERE filename='not-ready'"
+      );
+    }
+    await pool.query(
+      "ALTER TABLE channel_connections DISABLE TRIGGER guard_channel_connections_version"
+    );
+    try {
+      await assertRefuses();
+    } finally {
+      await pool.query(
+        "ALTER TABLE channel_connections ENABLE TRIGGER guard_channel_connections_version"
+      );
+    }
+    const ready = buildApp({
+      logger: false,
+      dataSourceRepository: new DataSourceRepository(pool),
+      localE2eAuthGuardHook: createLocalE2eAuthGuardHook(),
+      workspaceMembershipResolver: createLocalE2eWorkspaceMembershipResolver()
+    });
+    try {
+      await expect(ready.ready()).resolves.toBeDefined();
+    } finally {
+      await ready.close();
+    }
+  });
+  it("replays a missing legacy receipt version without enabling a stale edit", async () => {
+    const original = await create();
+    const id = original.body.data.id;
+    expect((await patch(id, { displayName: "Newer name" }, 1)).status).toBe(
+      200
+    );
+    await pool.query(
+      "UPDATE idempotency_records SET response_body=response_body #- '{data,version}' WHERE resource_id=$1",
+      [id]
+    );
+    const replay = await create();
+    expect(replay).toEqual(original);
+    expectError(
+      await patch(id, { displayName: "Stale" }, replay.body.data.version),
+      409,
+      "conflict.version_mismatch"
+    );
+    expect(await counts()).toEqual({ sources: 1, audit: 2, replay: 1 });
+  });
   it("has five contracted operations, no unapproved channel operations or implicit HEAD", async () => {
     for (const method of ["GET", "POST"] as const)
       expect(
@@ -421,7 +489,7 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
   });
   it("fails closed with conflict instead of backdating if row timestamp remains ahead", async () => {
     await pool.query(
-      "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,updated_at) VALUES ('future','workspace-a','type','provider','Original',now()+interval '1 day')"
+      "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,updated_at,version) VALUES ('future','workspace-a','type','provider','Original',now()+interval '1 day',1)"
     );
     expectError(
       await patch("future", { displayName: "New" }),
@@ -570,7 +638,7 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
   it("restricts linked deletion without silently unlinking, then deletes unlinked and audits exactly once", async () => {
     const source = (await create()).body.data;
     await pool.query(
-      "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) VALUES ('link','workspace-a',$1,'declared','social','Link')",
+      "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name,version) VALUES ('link','workspace-a',$1,'declared','social','Link',1)",
       [source.id]
     );
     expectError(
@@ -583,7 +651,22 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
         .rows[0].data_source_id
     ).toBe(source.id);
     expect(await counts()).toEqual({ sources: 1, audit: 1, replay: 1 });
-    await pool.query("DELETE FROM channel_connections WHERE id='link'");
+    const fixture = await pool.connect();
+    try {
+      await fixture.query("BEGIN");
+      await authorizeMetadataVersionWrite(
+        fixture,
+        "channel_connections",
+        "DELETE",
+        "workspace-a",
+        "link",
+        1
+      );
+      await fixture.query("DELETE FROM channel_connections WHERE id='link'");
+      await fixture.query("COMMIT");
+    } finally {
+      fixture.release();
+    }
     expect(
       await request({ method: "DELETE", url: A + "/" + source.id })
     ).toEqual({ status: 204, body: null });
@@ -651,7 +734,7 @@ describeDb("DataSource local HTTP and PostgreSQL", () => {
       ["d", "workspace-b", "2026-12-01 00:00:00.000002+00"]
     ])
       await pool.query(
-        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,created_at,updated_at) VALUES ($1,$2,'type','provider','name',$3,$3)",
+        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,created_at,updated_at,version) VALUES ($1,$2,'type','provider','name',$3,$3,1)",
         [id, workspace, stamp]
       );
     let url = A + "?limit=1";

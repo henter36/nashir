@@ -6,6 +6,10 @@ import {
   type PgQueryable,
   type PgTransactionProvider
 } from "../audit/audit-repository.js";
+import {
+  assertMetadataVersionSchema,
+  authorizeMetadataVersionWrite
+} from "../connection-metadata-version.js";
 import { IdempotencyRepository } from "../idempotency/idempotency-repository.js";
 import type { JsonValue } from "../idempotency/idempotency-types.js";
 
@@ -128,6 +132,10 @@ export class DataSourceRepository {
     this.audit = new AuditRepository(db);
   }
 
+  async assertReady(): Promise<void> {
+    await assertMetadataVersionSchema(this.db);
+  }
+
   async get(workspaceId: string, id: string): Promise<Response | null> {
     const result = await this.db.query<Row>(
       "SELECT * FROM data_sources WHERE workspace_id=$1 AND id=$2",
@@ -213,13 +221,20 @@ export class DataSourceRepository {
         if (
           original.data?.id !== record.resourceId ||
           original.data.workspaceId !== params.workspaceId ||
-          !validVersion(original.data.version)
+          (Object.hasOwn(original.data, "version") &&
+            !validVersion(original.data.version))
         )
           throw new Error("Data source replay reference mismatch");
-        return { outcome: "ok", response: original };
+        // A genuine legacy receipt has only the historical create snapshot.
+        // Its initial version is 1; migrated rows start at 2. Do not read
+        // the current row or manufacture a current version for old metadata.
+        const response = Object.hasOwn(original.data, "version")
+          ? original
+          : { data: { ...original.data, version: 1 } };
+        return { outcome: "ok", response };
       }
       const created = await db.query<Row>(
-        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name) VALUES ($1,$2,$3,$4,$5) RETURNING *",
+        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,version) VALUES ($1,$2,$3,$4,$5,1) RETURNING *",
         [
           randomUUID(),
           params.workspaceId,
@@ -287,6 +302,15 @@ export class DataSourceRepository {
         displayName !== undefined && displayName !== current.display_name;
       if (changed && current.version === 2147483647)
         return { outcome: "conflict" };
+      if (changed)
+        await authorizeMetadataVersionWrite(
+          db,
+          "data_sources",
+          "UPDATE",
+          params.workspaceId,
+          params.id,
+          params.expectedVersion
+        );
       const next = changed
         ? (
             await db.query<Row>(
@@ -329,6 +353,14 @@ export class DataSourceRepository {
         if (!selected.rows[0]) return "not_found";
         if (selected.rows[0].version !== params.expectedVersion)
           return "version_conflict";
+        await authorizeMetadataVersionWrite(
+          db,
+          "data_sources",
+          "DELETE",
+          params.workspaceId,
+          params.id,
+          params.expectedVersion
+        );
         const deleted = await db.query<Row>(
           "DELETE FROM data_sources WHERE workspace_id=$1 AND id=$2 AND version=$3 RETURNING *",
           [params.workspaceId, params.id, params.expectedVersion]
