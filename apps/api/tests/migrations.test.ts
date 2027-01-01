@@ -51,6 +51,8 @@ async function resetDatabase() {
   try {
     await pool.query(`
       DROP TABLE IF EXISTS
+      channel_connections,
+      data_sources,
         assets,
         store_strategic_plans,
         store_profiles,
@@ -68,7 +70,15 @@ async function resetDatabase() {
   }
 }
 
+async function removeConnectionMigration(pool: pg.Pool) {
+  await pool.query("DROP TABLE channel_connections, data_sources");
+  await pool.query("DELETE FROM schema_migrations WHERE filename = $1", [
+    "20260612000005_connection_metadata.sql"
+  ]);
+}
+
 async function removeAssetMigration(pool: pg.Pool) {
+  await removeConnectionMigration(pool);
   await pool.query("DROP TABLE assets");
   await pool.query(
     "ALTER TABLE products DROP CONSTRAINT products_workspace_product_unique"
@@ -114,6 +124,8 @@ async function listPublicTables() {
       WHERE table_schema = 'public'
         AND table_name IN (
           'assets',
+          'channel_connections',
+          'data_sources',
           'schema_migrations',
           'store_profiles',
           'store_strategic_plans',
@@ -161,9 +173,12 @@ describeDb("product persistence infrastructure migrations", () => {
       "Applied: 20260612000003_store_strategic_plan_drafts.sql"
     );
     expect(output).toContain("Applied: 20260612000004_asset_metadata.sql");
+    expect(output).toContain("Applied: 20260612000005_connection_metadata.sql");
     await expect(listPublicTables()).resolves.toEqual([
       "assets",
       "audit_events",
+      "channel_connections",
+      "data_sources",
       "idempotency_records",
       "products",
       "schema_migrations",
@@ -305,6 +320,96 @@ describeDb("product persistence infrastructure migrations", () => {
         );
       }
       expect((await pool.query("SELECT * FROM assets")).rowCount).toBe(0);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("adds connection metadata without changing existing product and asset records", async () => {
+    runMigrationCommand("up");
+    const pool = new Pool({ connectionString: getTestDatabaseUrl() });
+    try {
+      await removeConnectionMigration(pool);
+      await pool.query(
+        "INSERT INTO products (product_id,workspace_id,name) VALUES ('product','workspace-a','existing')"
+      );
+      await pool.query(
+        "INSERT INTO assets (id,workspace_id,name,type,usage_rights) VALUES ('asset','workspace-a','existing','image','unknown')"
+      );
+      const productsBefore = (await pool.query("SELECT * FROM products")).rows;
+      const assetsBefore = (await pool.query("SELECT * FROM assets")).rows;
+      expect(runMigrationCommand("up")).toContain(
+        "Applied: 20260612000005_connection_metadata.sql"
+      );
+      expect((await pool.query("SELECT * FROM products")).rows).toEqual(
+        productsBefore
+      );
+      expect((await pool.query("SELECT * FROM assets")).rows).toEqual(
+        assetsBefore
+      );
+      expect((await pool.query("SELECT * FROM data_sources")).rowCount).toBe(0);
+      expect(
+        (await pool.query("SELECT * FROM channel_connections")).rowCount
+      ).toBe(0);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("enforces metadata-only initial state and same-workspace references", async () => {
+    runMigrationCommand("up");
+    const pool = new Pool({ connectionString: getTestDatabaseUrl() });
+    try {
+      const source = await pool.query(
+        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name) VALUES ('source','workspace-a','website','manual','Store') RETURNING connection_status,last_sync_status"
+      );
+      expect(source.rows[0]).toEqual({
+        connection_status: "not_connected",
+        last_sync_status: null
+      });
+      const channel = await pool.query(
+        "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) VALUES ('channel','workspace-a','source','manual','instagram','Social') RETURNING connection_status,capability_summary"
+      );
+      expect(channel.rows[0]).toEqual({
+        connection_status: "not_connected",
+        capability_summary: null
+      });
+      await pool.query(
+        "INSERT INTO channel_connections (id,workspace_id,provider,channel_type,display_name) VALUES ('unlinked','workspace-b','manual','instagram','Unlinked')"
+      );
+      await expect(
+        pool.query(
+          "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) VALUES ('foreign','workspace-b','source','manual','instagram','Foreign')"
+        )
+      ).rejects.toThrow(/foreign key constraint/);
+      await expect(
+        pool.query(
+          "DELETE FROM data_sources WHERE workspace_id='workspace-a' AND id='source'"
+        )
+      ).rejects.toThrow(/foreign key constraint/);
+      for (const statement of [
+        "UPDATE data_sources SET connection_status='connected' WHERE id='source'",
+        "UPDATE data_sources SET last_sync_status='success' WHERE id='source'",
+        "UPDATE channel_connections SET connection_status='connected' WHERE id='channel'",
+        "UPDATE channel_connections SET capability_summary='publish' WHERE id='channel'",
+        "UPDATE channel_connections SET display_name=' ' WHERE id='channel'"
+      ]) {
+        await expect(pool.query(statement)).rejects.toThrow(/check constraint/);
+      }
+      await pool.query(
+        "UPDATE channel_connections SET display_name='Renamed' WHERE id='channel'"
+      );
+      expect(
+        (
+          await pool.query(
+            "SELECT display_name,connection_status,capability_summary FROM channel_connections WHERE id='channel'"
+          )
+        ).rows[0]
+      ).toEqual({
+        display_name: "Renamed",
+        connection_status: "not_connected",
+        capability_summary: null
+      });
     } finally {
       await pool.end();
     }
