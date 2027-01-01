@@ -867,7 +867,7 @@ export interface paths {
         put?: never;
         /**
          * Create data source.
-         * @description Creates a DataSource record for the workspace. Requires nashir.data_sources.manage permission. No credentials are stored on this entity. Emits audit event.
+         * @description Creates metadata only for the workspace with server-initialized connectionStatus not_connected and lastSyncStatus null. Requires nashir.data_sources.manage permission. Provider metadata does not establish a verified connection. No credentials or external calls. Emits audit event.
          */
         post: operations["createDataSource"];
         delete?: never;
@@ -899,7 +899,7 @@ export interface paths {
         head?: never;
         /**
          * Update data source.
-         * @description Updates a DataSource record. Requires nashir.data_sources.manage permission. Emits audit event.
+         * @description Updates displayName metadata only. Requires nashir.data_sources.manage permission. Connection and synchronization state remain server-owned and cannot be submitted by the caller. Emits audit event.
          */
         patch: operations["updateDataSource"];
         trace?: never;
@@ -919,7 +919,7 @@ export interface paths {
         put?: never;
         /**
          * Create channel connection.
-         * @description Creates a ChannelConnection record. Requires nashir.channel_connections.manage permission (admin or owner). Raw credentials must not be supplied; use IntegrationCredentials for credential references. Emits audit event.
+         * @description Creates metadata only with server-initialized connectionStatus not_connected and capabilitySummary null. Requires nashir.channel_connections.manage permission (admin or owner); existing human-review requirement remains. An optional DataSource reference must be in the same workspace and does not establish a connection or grant capabilities. No raw credentials or external calls. Emits audit event.
          */
         post: operations["createChannelConnection"];
         delete?: never;
@@ -951,7 +951,7 @@ export interface paths {
         head?: never;
         /**
          * Update channel connection.
-         * @description Updates a ChannelConnection record. Requires nashir.channel_connections.manage permission (admin or owner). Emits audit event.
+         * @description Updates displayName metadata only. Requires nashir.channel_connections.manage permission (admin or owner). Connection state and capability evidence remain server-owned and cannot be submitted by the caller. Emits audit event.
          */
         patch: operations["updateChannelConnection"];
         trace?: never;
@@ -2720,21 +2720,24 @@ export interface components {
             type: string;
             provider: string;
             displayName: string;
-            connectionStatus: components["schemas"]["DataSourceStatus"];
-            lastSyncStatus?: string | null;
+            /** @description Server-owned verified connection state. New records start not_connected; declared metadata is not connection evidence. */
+            readonly connectionStatus: components["schemas"]["DataSourceStatus"];
+            /** @description Server-owned verified synchronization evidence; null or absent means no recorded evidence, never a successful sync. */
+            readonly lastSyncStatus?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description Declared metadata only; no caller-supplied verified state or credentials. */
         DataSourceCreateRequest: {
             type: string;
             provider: string;
             displayName: string;
         };
+        /** @description Display metadata only; verified connection and sync state are not writable. */
         DataSourceUpdateRequest: {
             displayName?: string;
-            connectionStatus?: components["schemas"]["DataSourceStatus"];
         };
         DataSourceResponse: {
             data: components["schemas"]["DataSource"];
@@ -2748,28 +2751,31 @@ export interface components {
         ChannelConnection: {
             id: string;
             workspaceId: string;
-            /** @description Optional reference to a DataSource. No raw credentials on this entity. */
+            /** @description Optional same-workspace DataSource reference. It does not establish a verified connection or confer capabilities. No raw credentials on this entity. */
             dataSourceId?: string | null;
             provider: string;
             channelType: string;
             displayName: string;
-            connectionStatus: components["schemas"]["ChannelConnectionStatus"];
-            capabilitySummary?: string | null;
+            /** @description Server-owned verified connection state. New records start not_connected; declared metadata is not connection evidence. */
+            readonly connectionStatus: components["schemas"]["ChannelConnectionStatus"];
+            /** @description Server-owned verified capability evidence; null or absent means unknown, never publishing or other operational authority. */
+            readonly capabilitySummary?: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description Declared metadata only; no caller-supplied verified state, capabilities or credentials. */
         ChannelConnectionCreateRequest: {
+            /** @description Optional same-workspace reference to an existing DataSource; no inherited connection or capability authority. */
             dataSourceId?: string | null;
             provider: string;
             channelType: string;
             displayName: string;
         };
+        /** @description Display metadata only; verified connection and capability state are not writable. */
         ChannelConnectionUpdateRequest: {
             displayName?: string;
-            connectionStatus?: components["schemas"]["ChannelConnectionStatus"];
-            capabilitySummary?: string | null;
         };
         ChannelConnectionResponse: {
             data: components["schemas"]["ChannelConnection"];
