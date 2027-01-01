@@ -60,6 +60,32 @@ function idempotencyKey(request: FastifyRequest): string | null {
     : null;
 }
 
+function expectedVersion(request: FastifyRequest): number | null {
+  const value = request.headers["x-resource-version"];
+  const count = request.raw.rawHeaders.filter(
+    (name, index) =>
+      index % 2 === 0 && name.toLowerCase() === "x-resource-version"
+  ).length;
+  if (
+    typeof value !== "string" ||
+    count !== 1 ||
+    !/^[1-9]\d{0,9}$/u.test(value)
+  )
+    return null;
+  const version = Number(value);
+  return version <= 2147483647 ? version : null;
+}
+function versionConflict(request: FastifyRequest, reply: FastifyReply) {
+  return sendError(
+    request,
+    reply,
+    409,
+    // Shared error mapper exposes conflict.version_mismatch on the wire.
+    "VERSION_CONFLICT",
+    "Resource version conflict. Reload before editing."
+  );
+}
+
 export const dataSourcePlugin: FastifyPluginCallback<Options> = (
   app,
   opts,
@@ -81,6 +107,7 @@ export const dataSourcePlugin: FastifyPluginCallback<Options> = (
       requirePermission("nashir.data_sources.manage")
     ]
   };
+  app.addHook("onReady", async () => repository.assertReady());
   installLocalMetadataHttp(
     app,
     badRequest,
@@ -129,6 +156,8 @@ export const dataSourcePlugin: FastifyPluginCallback<Options> = (
           return invalid(request, reply);
         case "not_found":
           return notFound(request, reply);
+        case "version_conflict":
+          return versionConflict(request, reply);
         case "conflict":
           return sendError(
             request,
@@ -147,9 +176,12 @@ export const dataSourcePlugin: FastifyPluginCallback<Options> = (
       if (hasQuery(request)) return badRequest(request, reply);
       const id = request.params.dataSourceId;
       if (!validId(id)) return notFound(request, reply);
+      const version = expectedVersion(request);
+      if (version === null) return invalid(request, reply);
       const result = await repository.update({
         ...actor(request),
         id,
+        expectedVersion: version,
         body: request.body
       });
       switch (result.outcome) {
@@ -159,6 +191,8 @@ export const dataSourcePlugin: FastifyPluginCallback<Options> = (
           return invalid(request, reply);
         case "not_found":
           return notFound(request, reply);
+        case "version_conflict":
+          return versionConflict(request, reply);
         case "conflict":
           return sendError(
             request,
@@ -178,13 +212,23 @@ export const dataSourcePlugin: FastifyPluginCallback<Options> = (
         return badRequest(request, reply);
       const id = request.params.dataSourceId;
       if (!validId(id)) return notFound(request, reply);
-      const result = await repository.remove({ ...actor(request), id });
+      const version = expectedVersion(request);
+      if (version === null) return invalid(request, reply);
+      const result = await repository.remove({
+        ...actor(request),
+        id,
+        expectedVersion: version
+      });
       switch (result) {
+        case "invalid_input":
+          return invalid(request, reply);
         case "removed":
           return reply.code(204).send();
         case "not_found":
           return notFound(request, reply);
         // The existing contract has no dedicated dependency-conflict error code.
+        case "version_conflict":
+          return versionConflict(request, reply);
         case "conflict":
           return sendError(
             request,

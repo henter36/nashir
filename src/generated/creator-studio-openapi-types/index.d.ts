@@ -892,14 +892,14 @@ export interface paths {
         post?: never;
         /**
          * Remove data source.
-         * @description Removes a DataSource record. Requires nashir.data_sources.manage permission. Emits audit event.
+         * @description Removes a DataSource record. Requires nashir.data_sources.manage permission. Emits audit event. Requires exactly one canonical X-Resource-Version header from the previously observed record. Missing or invalid version returns 422 validation.failed; stale version returns 409 conflict.version_mismatch after workspace-scoped authorization and lookup. Compare and write atomically; rejected operations produce no domain mutation or mutation audit.
          */
         delete: operations["removeDataSource"];
         options?: never;
         head?: never;
         /**
          * Update data source.
-         * @description Updates displayName metadata only. Requires nashir.data_sources.manage permission. Connection and synchronization state remain server-owned and cannot be submitted by the caller. Emits audit event.
+         * @description Updates displayName metadata only. Requires nashir.data_sources.manage permission. Connection and synchronization state remain server-owned and cannot be submitted by the caller. Emits audit event. Requires exactly one canonical X-Resource-Version header from the previously observed record. Missing or invalid version returns 422 validation.failed; stale version returns 409 conflict.version_mismatch after workspace-scoped authorization and lookup. Compare and increment the server-owned integer version in the same atomic write if metadata changes; a validated no-op retains its version and existing audit semantics; rejected operations produce no domain mutation or mutation audit.
          */
         patch: operations["updateDataSource"];
         trace?: never;
@@ -919,9 +919,29 @@ export interface paths {
         put?: never;
         /**
          * Create channel connection.
-         * @description Creates metadata only with server-initialized connectionStatus not_connected and capabilitySummary null. Requires nashir.channel_connections.manage permission (admin or owner); existing human-review requirement remains. An optional DataSource reference must be in the same workspace and does not establish a connection or grant capabilities. No raw credentials or external calls. Emits audit event.
+         * @description Creates metadata only with server-initialized connectionStatus not_connected and capabilitySummary null. Requires nashir.channel_connections.manage permission (admin or owner). Requires an unexpired server-issued confirmation of the exact declared create metadata from the same verified actor and workspace, with current authoritative owner/admin membership role. Consume once atomically with the write, audit and idempotency completion. Exact same-key, same-confirmation replay may return the original completed 201 after rechecking current authorization; no new mutation. Missing, invalid, expired, mismatched or consumed confirmation without exact replay returns 409 review.required. An optional DataSource reference must be in the same workspace and does not establish a connection or grant capabilities. No raw credentials or external calls. Emits audit event.
          */
         post: operations["createChannelConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{workspaceId}/channel-connections/confirmations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare an exact channel metadata confirmation.
+         * @description Issues a pending single-use confirmation with a maximum ten-minute lifetime, bound server-side to the authenticated actor, authoritative current owner/admin role, workspace, operation and exact canonical intent. Create preview binds the declared metadata (omitted dataSourceId normalized to null) and verifies any linked source in the same workspace. Remove preview binds the existing same-workspace unconnected channel with null capability evidence and its exact server-side row state including resource version. No channel mutation, approval, connection, credential, provider call or capability grant occurs on preparation. The UI must show the exact preview and require an explicit separate human confirmation action. The identifier alone is not a verified human-presence credential and never replaces authorization. Missing role evidence fails closed; role cannot be inferred from grants or client headers. Final create/remove records the confirmation and self-confirmation in the same audit transaction.
+         */
+        post: operations["prepareChannelConnectionConfirmation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -944,14 +964,14 @@ export interface paths {
         post?: never;
         /**
          * Remove channel connection.
-         * @description Removes a ChannelConnection record. Requires nashir.channel_connections.manage permission (admin or owner). Emits audit event.
+         * @description Permanently removes only an unconnected metadata ChannelConnection with no verified capability evidence; requires nashir.channel_connections.manage and current authoritative owner/admin membership role. Require unexpired server-issued exact remove confirmation for the same actor/workspace and unchanged channel row state and version. Consume once atomically with deletion and audit. Missing, invalid, expired, mismatched, stale or consumed confirmation returns 409 review.required without mutation. No provider revocation, credential deletion or publishing authority. Requires exactly one canonical X-Resource-Version header from the previously observed record. Missing or invalid version returns 422 validation.failed; stale version returns 409 conflict.version_mismatch after workspace-scoped authorization and lookup. Compare and write atomically; rejected operations produce no domain mutation or mutation audit.
          */
         delete: operations["removeChannelConnection"];
         options?: never;
         head?: never;
         /**
          * Update channel connection.
-         * @description Updates displayName metadata only. Requires nashir.channel_connections.manage permission (admin or owner). Connection state and capability evidence remain server-owned and cannot be submitted by the caller. Emits audit event.
+         * @description Updates displayName metadata only. Requires nashir.channel_connections.manage permission (admin or owner). Connection state and capability evidence remain server-owned and cannot be submitted by the caller. Emits audit event. Requires exactly one canonical X-Resource-Version header from the previously observed record. Missing or invalid version returns 422 validation.failed; stale version returns 409 conflict.version_mismatch after workspace-scoped authorization and lookup. Compare and increment the server-owned integer version in the same atomic write if metadata changes; a validated no-op retains its version and existing audit semantics; rejected operations produce no domain mutation or mutation audit.
          */
         patch: operations["updateChannelConnection"];
         trace?: never;
@@ -2728,6 +2748,8 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Server-owned optimistic concurrency revision; new records start at 1 and version increases atomically when metadata changes. Existing pre-version records begin at conservative version 2. Never wrap or reset for a live resource. */
+            readonly version: number;
         };
         /** @description Declared metadata only; no caller-supplied verified state or credentials. */
         DataSourceCreateRequest: {
@@ -2764,6 +2786,8 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Server-owned optimistic concurrency revision; new records start at 1 and version increases atomically when metadata changes. Existing pre-version records begin at conservative version 2. Never wrap or reset for a live resource. */
+            readonly version: number;
         };
         /** @description Declared metadata only; no caller-supplied verified state, capabilities or credentials. */
         ChannelConnectionCreateRequest: {
@@ -2783,6 +2807,37 @@ export interface components {
         ChannelConnectionListResponse: {
             data: components["schemas"]["ChannelConnection"][];
             meta: components["schemas"]["PaginationMeta"];
+        };
+        /** @description Strictly declared intent for a pending preview; never a human approval or verified state. */
+        ChannelMetadataConfirmationRequest: {
+            /** @enum {string} */
+            action: "create";
+            metadata: components["schemas"]["ChannelConnectionCreateRequest"];
+        } | {
+            /** @enum {string} */
+            action: "remove";
+            channelConnectionId: string;
+        };
+        ChannelMetadataConfirmationResponse: {
+            data: {
+                /** Format: uuid */
+                confirmationId: string;
+                workspaceId: string;
+                /** Format: date-time */
+                expiresAt: string;
+                /** @enum {string} */
+                action: "create";
+                metadata: components["schemas"]["ChannelConnectionCreateRequest"];
+            } | {
+                /** Format: uuid */
+                confirmationId: string;
+                workspaceId: string;
+                /** Format: date-time */
+                expiresAt: string;
+                /** @enum {string} */
+                action: "remove";
+                channel: components["schemas"]["ChannelConnection"];
+            };
         };
         /** @description Vault-backed credential reference. Raw secret values are never stored or returned. */
         IntegrationCredential: {
@@ -3202,6 +3257,10 @@ export interface components {
         LinkedProductIdQuery: string;
         /** @description Required for POST create/link operations to prevent duplicate writes. */
         IdempotencyKeyHeader: string;
+        /** @description Server-issued pending confirmation identifier for exact channel metadata create/remove. Not permission or provider authorization. Duplicate, missing, invalid, expired, mismatched, stale or already-consumed identifiers fail closed with review.required except exact authorized create idempotency replay. */
+        ChannelMetadataConfirmationIdHeader: string;
+        /** @description Previously observed server-owned resource version, required on DataSource and ChannelConnection PATCH and DELETE. Exactly one canonical positive decimal integer; no wildcard, duplicate header or If-Match substitute. Validate range 1..2147483647; compare atomically within the workspace-scoped write transaction. */
+        RequiredMetadataResourceVersionHeader: string;
         /** @description Optional concurrency token. PUT operations require either If-Match or X-Resource-Version. */
         IfMatchHeader: string;
         /** @description Optional resource version. PUT operations require either If-Match or X-Resource-Version. */
@@ -5323,7 +5382,9 @@ export interface operations {
     removeDataSource: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
+                /** @description Previously observed server-owned resource version, required on DataSource and ChannelConnection PATCH and DELETE. Exactly one canonical positive decimal integer; no wildcard, duplicate header or If-Match substitute. Validate range 1..2147483647; compare atomically within the workspace-scoped write transaction. */
+                "X-Resource-Version": components["parameters"]["RequiredMetadataResourceVersionHeader"];
                 /** @description Optional client request tracking identifier. */
                 "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
             };
@@ -5348,13 +5409,16 @@ export interface operations {
             403: components["responses"]["PermissionDenied"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
             default: components["responses"]["DefaultError"];
         };
     };
     updateDataSource: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
+                /** @description Previously observed server-owned resource version, required on DataSource and ChannelConnection PATCH and DELETE. Exactly one canonical positive decimal integer; no wildcard, duplicate header or If-Match substitute. Validate range 1..2147483647; compare atomically within the workspace-scoped write transaction. */
+                "X-Resource-Version": components["parameters"]["RequiredMetadataResourceVersionHeader"];
                 /** @description Optional client request tracking identifier. */
                 "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
             };
@@ -5430,6 +5494,8 @@ export interface operations {
             header: {
                 /** @description Required for POST create/link operations to prevent duplicate writes. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKeyHeader"];
+                /** @description Server-issued pending confirmation identifier for exact channel metadata create/remove. Not permission or provider authorization. Duplicate, missing, invalid, expired, mismatched, stale or already-consumed identifiers fail closed with review.required except exact authorized create idempotency replay. */
+                "X-Channel-Confirmation-Id": components["parameters"]["ChannelMetadataConfirmationIdHeader"];
                 /** @description Optional client request tracking identifier. */
                 "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
             };
@@ -5452,6 +5518,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChannelConnectionResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["PermissionDenied"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
+            default: components["responses"]["DefaultError"];
+        };
+    };
+    prepareChannelConnectionConfirmation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional client request tracking identifier. */
+                "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
+            };
+            path: {
+                /** @description Stable opaque workspace identifier. */
+                workspaceId: components["parameters"]["WorkspaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelMetadataConfirmationRequest"];
+            };
+        };
+        responses: {
+            /** @description Pending confirmation preview; no channel mutation or authority granted. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelMetadataConfirmationResponse"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -5497,7 +5599,11 @@ export interface operations {
     removeChannelConnection: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
+                /** @description Server-issued pending confirmation identifier for exact channel metadata create/remove. Not permission or provider authorization. Duplicate, missing, invalid, expired, mismatched, stale or already-consumed identifiers fail closed with review.required except exact authorized create idempotency replay. */
+                "X-Channel-Confirmation-Id": components["parameters"]["ChannelMetadataConfirmationIdHeader"];
+                /** @description Previously observed server-owned resource version, required on DataSource and ChannelConnection PATCH and DELETE. Exactly one canonical positive decimal integer; no wildcard, duplicate header or If-Match substitute. Validate range 1..2147483647; compare atomically within the workspace-scoped write transaction. */
+                "X-Resource-Version": components["parameters"]["RequiredMetadataResourceVersionHeader"];
                 /** @description Optional client request tracking identifier. */
                 "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
             };
@@ -5522,13 +5628,16 @@ export interface operations {
             403: components["responses"]["PermissionDenied"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationFailed"];
             default: components["responses"]["DefaultError"];
         };
     };
     updateChannelConnection: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
+                /** @description Previously observed server-owned resource version, required on DataSource and ChannelConnection PATCH and DELETE. Exactly one canonical positive decimal integer; no wildcard, duplicate header or If-Match substitute. Validate range 1..2147483647; compare atomically within the workspace-scoped write transaction. */
+                "X-Resource-Version": components["parameters"]["RequiredMetadataResourceVersionHeader"];
                 /** @description Optional client request tracking identifier. */
                 "X-Request-Id"?: components["parameters"]["RequestIdHeader"];
             };

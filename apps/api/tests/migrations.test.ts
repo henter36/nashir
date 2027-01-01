@@ -4,6 +4,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { authorizeMetadataVersionWrite } from "../src/connection-metadata-version.js";
 
 const { Pool } = pg;
 
@@ -71,11 +72,41 @@ async function resetDatabase() {
   }
 }
 
+async function guardedStatement(
+  pool: pg.Pool,
+  table: "data_sources" | "channel_connections",
+  action: "UPDATE" | "DELETE",
+  id: string,
+  version: number,
+  sql: string
+) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await authorizeMetadataVersionWrite(
+      client,
+      table,
+      action,
+      "workspace-a",
+      id,
+      version
+    );
+    await client.query(sql);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function removeConnectionMigration(pool: pg.Pool) {
   await pool.query("DROP TABLE channel_connections, data_sources");
   await pool.query("DROP DOMAIN connection_metadata_status");
-  await pool.query("DELETE FROM schema_migrations WHERE filename = $1", [
-    "20260612000005_connection_metadata.sql"
+  await pool.query("DELETE FROM schema_migrations WHERE filename IN ($1,$2)", [
+    "20260612000005_connection_metadata.sql",
+    "20260612000006_connection_metadata_versions.sql"
   ]);
 }
 
@@ -363,43 +394,75 @@ describeDb("product persistence infrastructure migrations", () => {
     const pool = new Pool({ connectionString: getTestDatabaseUrl() });
     try {
       const source = await pool.query(
-        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name) VALUES ('source','workspace-a','website','manual','Store') RETURNING connection_status,last_sync_status"
+        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,version) VALUES ('source','workspace-a','website','manual','Store',1) RETURNING connection_status,last_sync_status"
       );
       expect(source.rows[0]).toEqual({
         connection_status: "not_connected",
         last_sync_status: null
       });
       const channel = await pool.query(
-        "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) VALUES ('channel','workspace-a','source','manual','instagram','Social') RETURNING connection_status,capability_summary"
+        "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name,version) VALUES ('channel','workspace-a','source','manual','instagram','Social',1) RETURNING connection_status,capability_summary"
       );
       expect(channel.rows[0]).toEqual({
         connection_status: "not_connected",
         capability_summary: null
       });
       await pool.query(
-        "INSERT INTO channel_connections (id,workspace_id,provider,channel_type,display_name) VALUES ('unlinked','workspace-b','manual','instagram','Unlinked')"
+        "INSERT INTO channel_connections (id,workspace_id,provider,channel_type,display_name,version) VALUES ('unlinked','workspace-b','manual','instagram','Unlinked',1)"
       );
       await expect(
         pool.query(
-          "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) VALUES ('foreign','workspace-b','source','manual','instagram','Foreign')"
+          "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name,version) VALUES ('foreign','workspace-b','source','manual','instagram','Foreign',1)"
         )
       ).rejects.toThrow(/foreign key constraint/);
       await expect(
-        pool.query(
+        guardedStatement(
+          pool,
+          "data_sources",
+          "DELETE",
+          "source",
+          1,
           "DELETE FROM data_sources WHERE workspace_id='workspace-a' AND id='source'"
         )
       ).rejects.toThrow(/foreign key constraint/);
-      for (const statement of [
-        "UPDATE data_sources SET connection_status='connected' WHERE id='source'",
-        "UPDATE data_sources SET last_sync_status='success' WHERE id='source'",
-        "UPDATE channel_connections SET connection_status='connected' WHERE id='channel'",
-        "UPDATE channel_connections SET capability_summary='publish' WHERE id='channel'",
-        "UPDATE channel_connections SET display_name=' ' WHERE id='channel'"
-      ]) {
-        await expect(pool.query(statement)).rejects.toThrow(/check constraint/);
+      for (const [table, id, statement] of [
+        [
+          "data_sources",
+          "source",
+          "UPDATE data_sources SET version=2,connection_status='connected' WHERE id='source'"
+        ],
+        [
+          "data_sources",
+          "source",
+          "UPDATE data_sources SET version=2,last_sync_status='success' WHERE id='source'"
+        ],
+        [
+          "channel_connections",
+          "channel",
+          "UPDATE channel_connections SET version=2,connection_status='connected' WHERE id='channel'"
+        ],
+        [
+          "channel_connections",
+          "channel",
+          "UPDATE channel_connections SET version=2,capability_summary='publish' WHERE id='channel'"
+        ],
+        [
+          "channel_connections",
+          "channel",
+          "UPDATE channel_connections SET version=2,display_name=' ' WHERE id='channel'"
+        ]
+      ] as const) {
+        await expect(
+          guardedStatement(pool, table, "UPDATE", id, 1, statement)
+        ).rejects.toThrow(/check constraint/);
       }
-      await pool.query(
-        "UPDATE channel_connections SET display_name='Renamed' WHERE id='channel'"
+      await guardedStatement(
+        pool,
+        "channel_connections",
+        "UPDATE",
+        "channel",
+        1,
+        "UPDATE channel_connections SET display_name='Renamed',version=2 WHERE id='channel'"
       );
       expect(
         (
@@ -417,6 +480,208 @@ describeDb("product persistence infrastructure migrations", () => {
     }
   });
 
+  it("backfills both metadata versions conservatively and preserves legacy replay identity", async () => {
+    runMigrationCommand("up");
+    const pool = new Pool({ connectionString: getTestDatabaseUrl() });
+    try {
+      await pool.query(
+        "DROP TRIGGER guard_channel_connections_version ON channel_connections"
+      );
+      await pool.query(
+        "DROP TRIGGER guard_data_sources_version ON data_sources"
+      );
+      await pool.query("ALTER TABLE channel_connections DROP COLUMN version");
+      await pool.query("ALTER TABLE data_sources DROP COLUMN version");
+      await pool.query(
+        "DELETE FROM schema_migrations WHERE filename='20260612000006_connection_metadata_versions.sql'"
+      );
+      await pool.query(
+        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name) VALUES ('legacy-source','workspace-a','store','declared','Current name')"
+      );
+      await pool.query(
+        "INSERT INTO channel_connections (id,workspace_id,data_source_id,provider,channel_type,display_name) VALUES ('legacy-channel','workspace-a','legacy-source','declared','social','Channel')"
+      );
+      const receipt = {
+        data: {
+          id: "legacy-source",
+          workspaceId: "workspace-a",
+          displayName: "Original name"
+        }
+      };
+      await pool.query(
+        `INSERT INTO idempotency_records
+        (workspace_id,actor_id,operation_name,idempotency_key,request_fingerprint,status,response_status_code,response_body,resource_id,expires_at)
+        VALUES ('workspace-a','actor','data_source.create','legacy-idempotency','fingerprint','completed',201,$1,'legacy-source',now()+interval '1 hour')`,
+        [receipt]
+      );
+      const before = (
+        await pool.query("SELECT id,display_name,updated_at FROM data_sources")
+      ).rows;
+      const expiry = (
+        await pool.query("SELECT expires_at FROM idempotency_records")
+      ).rows[0].expires_at;
+      expect(runMigrationCommand("up")).toContain(
+        "Applied: 20260612000006_connection_metadata_versions.sql"
+      );
+      expect(
+        (
+          await pool.query(
+            "SELECT id,display_name,updated_at FROM data_sources"
+          )
+        ).rows
+      ).toEqual(before);
+      expect(
+        (await pool.query("SELECT version FROM data_sources")).rows[0].version
+      ).toBe(2);
+      expect(
+        (await pool.query("SELECT version FROM channel_connections")).rows[0]
+          .version
+      ).toBe(2);
+      expect(
+        (
+          await pool.query(
+            "SELECT response_body,expires_at FROM idempotency_records"
+          )
+        ).rows[0]
+      ).toEqual({
+        response_body: { data: { ...receipt.data, version: 1 } },
+        expires_at: expiry
+      });
+      expect(
+        (
+          await pool.query(
+            "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,version) VALUES ('new-source','workspace-a','store','declared','New',1) RETURNING version"
+          )
+        ).rows[0].version
+      ).toBe(1);
+      await expect(
+        pool.query("UPDATE data_sources SET version=0 WHERE id='new-source'")
+      ).rejects.toMatchObject({ code: "23514" });
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("rejects pre-version writers and mismatched write intents for both metadata tables", async () => {
+    runMigrationCommand("up");
+    const pool = new Pool({ connectionString: getTestDatabaseUrl() });
+    try {
+      await expect(
+        pool.query(
+          "INSERT INTO data_sources (id,workspace_id,type,provider,display_name) VALUES ('old','workspace-a','store','manual','Old')"
+        )
+      ).rejects.toMatchObject({ code: "23514" });
+      await expect(
+        pool.query(
+          "INSERT INTO channel_connections (id,workspace_id,provider,channel_type,display_name) VALUES ('old','workspace-a','manual','social','Old')"
+        )
+      ).rejects.toMatchObject({ code: "23514" });
+      await pool.query(
+        "INSERT INTO data_sources (id,workspace_id,type,provider,display_name,version) VALUES ('source','workspace-a','store','manual','New',1)"
+      );
+      await pool.query(
+        "INSERT INTO channel_connections (id,workspace_id,provider,channel_type,display_name,version) VALUES ('channel','workspace-a','manual','social','New',1)"
+      );
+      // Static statements exercise the exact legacy protocol on each table.
+      for (const fixture of [
+        {
+          table: "data_sources",
+          id: "source",
+          update:
+            "UPDATE data_sources SET display_name='Changed',version=2 WHERE id='source'",
+          oldUpdate:
+            "UPDATE data_sources SET display_name='Stale' WHERE id='source'",
+          remove: "DELETE FROM data_sources WHERE id='source'"
+        },
+        {
+          table: "channel_connections",
+          id: "channel",
+          update:
+            "UPDATE channel_connections SET display_name='Changed',version=2 WHERE id='channel'",
+          oldUpdate:
+            "UPDATE channel_connections SET display_name='Stale' WHERE id='channel'",
+          remove: "DELETE FROM channel_connections WHERE id='channel'"
+        }
+      ] as const) {
+        for (const sql of [fixture.update, fixture.oldUpdate, fixture.remove])
+          await expect(pool.query(sql)).rejects.toMatchObject({
+            code: "23514"
+          });
+        await expect(
+          guardedStatement(
+            pool,
+            fixture.table,
+            "UPDATE",
+            fixture.id,
+            2,
+            fixture.update
+          )
+        ).rejects.toMatchObject({ code: "23514" });
+        await expect(
+          guardedStatement(
+            pool,
+            fixture.table,
+            "DELETE",
+            fixture.id,
+            1,
+            fixture.update
+          )
+        ).rejects.toMatchObject({ code: "23514" });
+        await expect(
+          guardedStatement(
+            pool,
+            fixture.table,
+            "UPDATE",
+            fixture.id,
+            1,
+            fixture.oldUpdate
+          )
+        ).rejects.toMatchObject({ code: "23514" });
+        await guardedStatement(
+          pool,
+          fixture.table,
+          "UPDATE",
+          fixture.id,
+          1,
+          fixture.update
+        );
+        await expect(
+          guardedStatement(
+            pool,
+            fixture.table,
+            "DELETE",
+            fixture.id,
+            1,
+            fixture.remove
+          )
+        ).rejects.toMatchObject({ code: "23514" });
+        await expect(pool.query(fixture.remove)).rejects.toMatchObject({
+          code: "23514"
+        });
+        await guardedStatement(
+          pool,
+          fixture.table,
+          "DELETE",
+          fixture.id,
+          2,
+          fixture.remove
+        );
+      }
+      expect(
+        (await pool.query("SELECT count(*)::int AS count FROM data_sources"))
+          .rows[0]?.count
+      ).toBe(0);
+      expect(
+        (
+          await pool.query(
+            "SELECT count(*)::int AS count FROM channel_connections"
+          )
+        ).rows[0]?.count
+      ).toBe(0);
+    } finally {
+      await pool.end();
+    }
+  });
   it("is safe to run again after migrations are applied", () => {
     runMigrationCommand("up");
 
