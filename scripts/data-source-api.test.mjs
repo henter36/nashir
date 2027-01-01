@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeDataSourceApi, sourceCreateBody, sourceUpdateBody, fetchAllSources } from "../src/utils/dataSourceApi.js";
+import { makeDataSourceApi, sourceCreateBody, sourceUpdateBody, fetchSourceBatch } from "../src/utils/dataSourceApi.js";
 
 const config={baseUrl:"http://local.invalid",workspaceId:"workspace-a",configured:true,accessToken:"test-token"};
 const row={id:"id-a",workspaceId:"workspace-a",displayName:"Name",type:"Store",provider:"Declared",connectionStatus:"not_connected",lastSyncStatus:null,createdAt:"2026-12-01T00:00:00Z",updatedAt:"2026-12-01T00:00:00Z"};
@@ -41,13 +41,15 @@ test("real envelope list follows cursor and preserves genuine empty; rejects wro
   const pages=[];
   const api=makeDataSourceApi(config,async url=>{
     pages.push(url);
-    const second=url.includes("cursor=");
+    const cursor=new URL(url).searchParams.get("cursor");
+    assert.equal(cursor,pages.length===1?null:"opaque");
+    const second=cursor==="opaque";
     return response({data:[second?{...row,id:"b"}:row],meta:{count:1,hasMore:!second,nextCursor:second?null:"opaque"}});
   });
-  assert.deepEqual((await api.list()).map(r=>r.id),["id-a","b"]);
+  assert.deepEqual((await api.list()).rows.map(r=>r.id),["id-a","b"]);
   assert.equal(pages.length,2);
   const empty=makeDataSourceApi(config,async()=>response({data:[],meta:{count:0,hasMore:false,nextCursor:null}}));
-  assert.deepEqual(await empty.list(),[]);
+  assert.deepEqual(await empty.list(),{rows:[],nextCursor:null});
   for(const invalid of [{...row,workspaceId:"another"},{...row,connectionStatus:"scan_completed"},{...row,lastSyncStatus:undefined},{...row,id:""}]){
     const bad=makeDataSourceApi(config,async()=>response({data:[invalid],meta:{count:1,hasMore:false,nextCursor:null}}));
     await assert.rejects(bad.list(),{status:0});
@@ -59,9 +61,16 @@ test("repeat IDs, repeated cursors, incomplete traversal and network errors fail
   for(const page of [
     {data:[row],meta:{hasMore:true,nextCursor:"again"}},
     {data:[],meta:{hasMore:true,nextCursor:"again"}}
-  ]) await assert.rejects(fetchAllSources(async()=>page),{status:0});
-  await assert.rejects(fetchAllSources(async()=>({data:[row],meta:{hasMore:true,nextCursor:"next"}}),1),{status:0});
-  for(const status of [401,403,404,409,422,500]){
+  ]) await assert.rejects(fetchSourceBatch(async()=>page),{status:0});
+  const first=await fetchSourceBatch(async()=>({data:[row],meta:{hasMore:true,nextCursor:"opaque-next"}}),1);
+  assert.deepEqual(first,{rows:[row],nextCursor:"opaque-next"});
+  const second=await fetchSourceBatch(async cursor=>{
+    assert.equal(cursor,"opaque-next");
+    return {data:[{...row,id:"b"}],meta:{hasMore:false,nextCursor:null}};
+  },1,first.nextCursor,first.rows.map(r=>r.id));
+  assert.deepEqual(second,{rows:[{...row,id:"b"}],nextCursor:null});
+  await assert.rejects(fetchSourceBatch(async()=>({data:[row],meta:{hasMore:false,nextCursor:null}}),1,first.nextCursor,[row.id]),{status:0});
+  for(const status of [401,403,404,408,409,422,500]){
     await assert.rejects(makeDataSourceApi(config,async()=>response({requestId:"r"},status)).list(),{status,requestId:"r"});
   }
   await assert.rejects(makeDataSourceApi(config,async()=>{throw Error("network");}).list(),{status:0});

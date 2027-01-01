@@ -15,7 +15,7 @@ export class DataSourceApiError extends Error {
     super(messages[status] || "تعذر التحقق من نتيجة الطلب. أعد المحاولة.");
     this.name = "DataSourceApiError";
     this.status = status;
-    this.requestId = requestId;
+    this.requestId = typeof requestId === "string" && /^[A-Za-z0-9_.:-]{1,120}$/.test(requestId) ? requestId : "";
   }
 }
 
@@ -31,6 +31,8 @@ export function sourceUpdateBody(displayName) {
   return { displayName: displayName.trim() };
 }
 export {createIdempotencyKey as newSourceKey} from "./productCatalogApi.js";
+export const sourceIntentTime = () => Date.now();
+export const sourceIntentExpired = time => sourceIntentTime()-time >= 23*60*60*1000;
 
 function validSource(source, workspaceId, id) {
   return source && typeof source === "object" &&
@@ -45,9 +47,9 @@ function exactSource(payload, config, id) {
   return payload.data;
 }
 
-export async function fetchAllSources(listPage, maxPages = 100) {
-  const rows = [], ids = new Set(), cursors = new Set();
-  let cursor = null;
+export async function fetchSourceBatch(listPage, maxPages = 100, initialCursor = null, knownIds = []) {
+  const rows = [], ids = new Set(knownIds), cursors = new Set([initialCursor]);
+  let cursor = initialCursor;
   for (let i = 0; i < maxPages; i += 1) {
     const result = await listPage(cursor);
     for (const row of result.data) {
@@ -55,12 +57,12 @@ export async function fetchAllSources(listPage, maxPages = 100) {
       rows.push(row);
       ids.add(row.id);
     }
-    if (!result.meta.hasMore) return rows;
+    if (!result.meta.hasMore) return {rows,nextCursor:null};
     cursor = result.meta.nextCursor;
     if (!cursor || cursors.has(cursor) || !result.data.length) throw new DataSourceApiError(0);
     cursors.add(cursor);
   }
-  throw new DataSourceApiError(0);
+  return {rows,nextCursor:cursor};
 }
 
 export function makeDataSourceApi(config = getProductCatalogApiConfig(), fetchImpl = globalThis.fetch) {
@@ -103,7 +105,7 @@ export function makeDataSourceApi(config = getProductCatalogApiConfig(), fetchIm
     return payload;
   }
   return {
-    list: () => fetchAllSources(listPage),
+    list: (cursor = null, knownIds = []) => fetchSourceBatch(listPage, 100, cursor, knownIds),
     get: async id => exactSource(await request(detailPath(id), 200), config, id),
     create: async (input, key) => exactSource(await request(collection, 201, {
       method: "POST", headers: {"Idempotency-Key": key}, body: JSON.stringify(sourceCreateBody(input))
