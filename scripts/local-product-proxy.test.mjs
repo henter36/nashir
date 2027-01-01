@@ -13,7 +13,7 @@ test('proxy is opt-in, fixed loopback and disabled for preview/build/production'
   assert.throws(() => localProductServerConfig({ ...approved, nodeEnv: 'production' }))
   assert.equal(config.server.cors, false)
   assert.equal(config.server.strictPort, true)
-  assert.equal(Object.values(config.server.proxy).length, 4)
+  assert.equal(Object.values(config.server.proxy).length, 5)
   assert.ok(Object.values(config.server.proxy).every((value) => value.target === 'http://127.0.0.1:5050' && value.changeOrigin === false && value.ws === false))
   assert.doesNotThrow(() => plugin.configResolved(config))
   for (const change of [{ host: '0.0.0.0' }, { port: 5174 }, { strictPort: false }, { https: {} }]) {
@@ -80,4 +80,16 @@ test('strategy proxy accepts only exact lifecycle paths/methods, never injects i
     assert.equal(invoke(root + path, { method: 'POST' }).status, 404)
   }
   assert.deepEqual(invoke(root, { method: 'POST' }).headers, { host: '127.0.0.1:5173' })
+})
+
+ test('DataSource proxy allows only accepted five operations and preserves scope', () => {
+  const path = '/workspaces/a/data-sources'
+  for (const method of ['GET','POST']) assert.equal(invoke(path,{method}).next,true)
+  for (const method of ['GET','PATCH','DELETE']) assert.equal(invoke(path+'/id',{method}).next,true)
+  for (const method of ['PUT','HEAD','DELETE','PATCH']) assert.equal(invoke(path,{method}).status,405)
+  for (const method of ['PUT','HEAD','POST']) assert.equal(invoke(path+'/id',{method}).status,405)
+  for (const suffix of ['/id/sync','/id%2Fscan','/%2e%2e']) assert.equal(invoke(path+suffix).status,404)
+  assert.equal(invoke('/workspaces/a/channel-connections').status,404)
+  assert.equal(invoke(path,{headers:{origin:'https://foreign.invalid'}}).status,403)
+  assert.deepEqual(invoke(path,{method:'POST'}).headers,{host:'127.0.0.1:5173'})
 })

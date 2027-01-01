@@ -11,6 +11,8 @@ const productRoute = '^/workspaces/[^/?#]+/products(?:/[^/?#]+)?(?:\\?.*)?$'
 const storeProfileRoute = '^/workspaces/[^/?#]+/store-profile(?:\\?.*)?$'
 const assetRoute = String.raw`^/workspaces/[^/?#]+/assets(?:/[^/?#]+)?(?:\?.*)?$`
 const strategyRoute = String.raw`^/workspaces/[^/?#]+/store-strategic-plans(?:/(?:latest|[^/?#]+)(?:/(?:review|approve))?)?(?:\?.*)?$`
+const dataSourceRoute = String.raw`^/workspaces/[^/?#]+/data-sources(?:/[^/?#]+)?(?:\?.*)?$`
+const dataSources = new RegExp(dataSourceRoute)
 const strategy = new RegExp(strategyRoute)
 const assetsRoute = new RegExp(assetRoute)
 const route = new RegExp(productRoute)
@@ -26,7 +28,7 @@ function safeSegment(raw) {
 }
 
 function safeProductPath(url) {
-  if (!route.test(url) && !storeRoute.test(url) && !assetsRoute.test(url) && !strategy.test(url)) return false
+  if (!route.test(url) && !storeRoute.test(url) && !assetsRoute.test(url) && !strategy.test(url) && !dataSources.test(url)) return false
   const [, , workspace, , productId] = url.split('?')[0].split('/')
   return safeSegment(workspace) && (productId === undefined || safeSegment(productId))
 }
@@ -42,6 +44,11 @@ function assetMethodStatus(url, method) {
   const detail = url.split('?')[0].split('/').length === 5
   const methods = detail ? ['GET', 'PUT'] : ['GET', 'POST']
   return methods.includes(method) ? null : 405
+}
+
+function sourceMethodStatus(url, method) {
+  const detail = url.split('?')[0].split('/').length === 5
+  return (detail ? ['GET', 'PATCH', 'DELETE'] : ['GET', 'POST']).includes(method) ? null : 405
 }
 
 function reject(res, status) {
@@ -65,6 +72,7 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
         [storeProfileRoute]: { target: backend, changeOrigin: false, ws: false },
         [strategyRoute]: { target: backend, changeOrigin: false, ws: false },
         [assetRoute]: { target: backend, changeOrigin: false, ws: false },
+        [dataSourceRoute]: { target: backend, changeOrigin: false, ws: false },
         [productRoute]: {
           target: backend,
           changeOrigin: false,
@@ -92,7 +100,8 @@ export function localProductServerConfig({ command, mode, isPreview, nodeEnv }) 
           if (!safeProductPath(url)) return reject(res, 404)
           const strategyStatus = strategy.test(url) && strategyMethodStatus(url, req.method)
           const assetStatus = assetsRoute.test(url) && assetMethodStatus(url, req.method)
-          if (strategyStatus || assetStatus) return reject(res, strategyStatus || assetStatus)
+          const sourceStatus = dataSources.test(url) && sourceMethodStatus(url, req.method)
+          if (strategyStatus || assetStatus || sourceStatus) return reject(res, strategyStatus || assetStatus || sourceStatus)
           next()
         })
       },
